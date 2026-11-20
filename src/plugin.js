@@ -648,6 +648,20 @@ function rowEnabled(row) {
   return !toggle || toggle.classList.contains("is-enabled");
 }
 
+/**
+ * 统计行右侧的「当前分组」徽标：分组名 + 组内插件数。
+ * 「全部分组」返回 null——总量已经由「总计」承担，再挂一枚相同的数字只会让人怀疑哪个准；
+ * 分组已被删除时同样不显示，避免出现幽灵分组。
+ */
+function groupScopeStat(management, ids) {
+  const filter = management.groupFilter;
+  if (filter === "all") return null;
+  const name = filter === "" ? "未分组" : management.groups.find((g) => g.id === filter)?.name;
+  if (!name) return null;
+  const count = ids.filter((id) => (management.assignments[id] || "") === filter).length;
+  return { name, count };
+}
+
 function sortSelect(doc, label) {
   const wrapper = element(doc, "label", "pzn-sort-label", label);
   const select = element(doc, "select", "dropdown");
@@ -2325,11 +2339,14 @@ class PluginChineseNotes extends Plugin {
         const statsEnabled = element(doc, "span", "pzn-stat pzn-stat-enabled");
         const statsDisabled = element(doc, "span", "pzn-stat pzn-stat-disabled");
         const statsUpdate = element(doc, "span", "pzn-stat pzn-stat-update");
-        stats.append(statsTotal, statsEnabled, statsDisabled, statsUpdate);
+        // 当前分组徽标：靠 CSS 的 margin-inline-start:auto 贴到统计行最右，
+        // 正好落在「分组」下拉的正下方
+        const statsGroup = element(doc, "span", "pzn-stat pzn-stat-group");
+        stats.append(statsTotal, statsEnabled, statsDisabled, statsUpdate, statsGroup);
         const status = element(doc, "div", "pzn-manager pzn-list-status");
         status.setAttribute("role", "status"); toolbar.append(stats, status);
         list = { toolbar, sort, search, statusSelect, groupFilter, statsTotal, statsEnabled, statsDisabled, statsUpdate,
-          status, nativeSearch, headers: [], items: new Map() };
+          statsGroup, status, nativeSearch, headers: [], items: new Map() };
         state.lists.set(parent, list);
         search.oninput = () => this.refreshDocument(doc);
         sort.select.onchange = () => this.managementAction(() => this.saveManagement((v) => ({ ...v, listSort: sort.select.value })));
@@ -2372,6 +2389,12 @@ class PluginChineseNotes extends Plugin {
       list.statsDisabled.textContent = `禁用 ${rows.length - enabledCount}`;
       list.statsUpdate.textContent = `待更新 ${updateVersions.size}`;
       list.statsUpdate.hidden = updateVersions.size === 0;
+      // 当前分组徽标：只反映分组归属（全量），不跟着搜索/状态筛选变动，
+      // 这样「切分组」和「搜关键词」是两件事，数字不会互相污染
+      const scope = groupScopeStat(m, rows.map((row) => row.dataset.pluginId));
+      list.statsGroup.hidden = !scope;
+      list.statsGroup.textContent = scope ? `${scope.name} · ${scope.count}` : "";
+      list.statsGroup.title = scope ? `当前分组：${scope.name}，共 ${scope.count} 个插件` : "";
 
       const query = list.search.value.trim().toLowerCase();
       const statusOk = (row) => {

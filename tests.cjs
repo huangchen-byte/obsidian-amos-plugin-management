@@ -20,13 +20,14 @@ const context = {
 };
 vm.createContext(context);
 vm.runInContext(fs.readFileSync(path.join(__dirname, "main.js"), "utf8") +
-  "\nmodule.exports.testAPI = { BUILTINS, managementData, sortPlugins, rowEnabled, parseData, getNote, chunks, endpointUrl, aiNote, fingerprint, ChineseNotesSettings, PROVIDERS, settingsSignature, needsTranslation, releaseTagCandidates, sameTag, updateTargetOf };", context);
+  "\nmodule.exports.testAPI = { BUILTINS, managementData, sortPlugins, rowEnabled, groupScopeStat, parseData, getNote, chunks, endpointUrl, aiNote, fingerprint, ChineseNotesSettings, PROVIDERS, settingsSignature, needsTranslation, releaseTagCandidates, sameTag, updateTargetOf };", context);
 const Plugin = context.module.exports;
 const { parseData, getNote } = Plugin.testAPI;
 const { chunks, endpointUrl, aiNote, fingerprint } = Plugin.testAPI;
 const { ChineseNotesSettings } = Plugin.testAPI;
 const { PROVIDERS, settingsSignature, needsTranslation } = Plugin.testAPI;
 const { releaseTagCandidates, sameTag, updateTargetOf } = Plugin.testAPI;
+const { groupScopeStat, managementData } = Plugin.testAPI;
 
 test("更新说明：tag 候选同时覆盖 2.12.0 与 v2.12.0 两种写法", () => {
   // 跨 realm 的数组不能直接 deepEqual，用 JSON 串比
@@ -608,6 +609,25 @@ test("分组可上移下移排序，越界时保持原顺序", async () => {
   await assert.rejects(p.moveGroup("g-missing", 1), /不存在/);
   const loaded = parseData(JSON.parse(JSON.stringify(p.data)));
   assert.equal(loaded.management.groups.map((g) => g.name).join(","), "甲,乙");
+});
+
+test("统计行「当前分组」徽标：全部分组不显示，未分组与具体分组各算各的", () => {
+  const base = managementData(null);
+  const groups = [{ id: "g-a", name: "核心" }, { id: "g-b", name: "效率" }];
+  const assignments = Object.create(null);
+  assignments.dataview = "g-a";
+  assignments.templater = "g-a";
+  assignments.calendar = "g-b";
+  const m = { ...base, groups, assignments };
+  const ids = ["dataview", "templater", "calendar", "quickadd"];
+  const read = (groupFilter) => JSON.stringify(groupScopeStat({ ...m, groupFilter }, ids));
+  // 全部分组：总量由「总计」承担，不再重复显示
+  assert.equal(read("all"), "null");
+  assert.equal(read(""), '{"name":"未分组","count":1}');
+  assert.equal(read("g-a"), '{"name":"核心","count":2}');
+  assert.equal(read("g-b"), '{"name":"效率","count":1}');
+  // 分组已被删除（filter 指向不存在的 id）时不显示幽灵分组
+  assert.equal(read("g-gone"), "null");
 });
 
 test("分组保存失败保留旧状态，并发保存不丢失其他管理设置", async () => {

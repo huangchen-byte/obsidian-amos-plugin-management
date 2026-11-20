@@ -822,6 +822,16 @@
   color: var(--color-orange);
 }
 
+/* 当前分组徽标：margin-inline-start:auto 把它顶到统计行最右，
+   正好落在「分组」下拉的正下方；分组名过长时省略号收尾，不撑破工具条 */
+.pzn-stat-group {
+  margin-inline-start: auto;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* 分组顺序调整按钮（管理分组弹窗内） */
 .pzn-icon-button {
   width: 30px;
