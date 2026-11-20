@@ -1201,6 +1201,8 @@ class ChineseNotesSettings extends PluginSettingTab {
     if (plugin.data.settings.endpoint) this.drafts.set(this.currentProvider, { ...plugin.data.settings });
     this.pendingKeys = new Map();
     this.messages = { translation: "", ai: "" };
+    // 翻译页的概览文案：切到「设置窗口」页签时会被替换，切回来要能原样还原
+    this.translationSummary = "";
     this.manifests = null;
     this.mode = "service";
     this.testing = false;
@@ -1243,7 +1245,7 @@ class ChineseNotesSettings extends PluginSettingTab {
     const header = element(doc, "header", "pzn-header");
     const heading = new Setting(header).setName("插件翻译").setHeading();
     heading.settingEl.classList.add("pzn-title");
-    button(header, "查看插件列表 ↗", () => this.owner.openPluginList(), "pzn-text-button");
+    const listButton = button(header, "查看插件列表 ↗", () => this.owner.openPluginList(), "pzn-text-button");
     const summary = element(doc, "p", "pzn-overview", "正在读取插件清单…");
     root.append(header, summary);
     const tabs = element(doc, "div", "pzn-mode-tabs"); tabs.setAttribute("role", "tablist");
@@ -1295,13 +1297,19 @@ class ChineseNotesSettings extends PluginSettingTab {
     this.renderWindowPanel(panels.window);
     const footer = element(doc, "footer", "pzn-footer");
     button(footer, "帮助与额度说明", () => this.showHelp(), "pzn-text-button"); root.append(footer);
-    this.refs = { root, summary, panels, tabButtons, freeButton, freeStatus, aiButton, aiStatus,
-      notesProgress, notesProgressText, uiProgress, uiProgressText, form, quotaText, quotaMeter };
+    this.refs = { root, heading, listButton, summary, panels, tabButtons, freeButton, freeStatus, aiButton, aiStatus,
+      notesProgress, notesProgressText, uiProgress, uiProgressText, form, quotaText, quotaMeter, footer };
     this.renderForm(); this.refreshUI();
     this.owner.installedManifests().then(manifests => {
       if (this.refs?.root !== root) return;
-      this.manifests = manifests; this.refreshUI();
-    }).catch(() => { if (this.refs?.root === root) summary.textContent = "读取插件清单失败，请重新打开设置。"; });
+      this.manifests = manifests;
+      this.translationSummary = `已安装 ${manifests.length} 个插件 · 名称与说明优先使用内置资料`;
+      this.refreshUI();
+    }).catch(() => {
+      if (this.refs?.root !== root) return;
+      this.translationSummary = "读取插件清单失败，请重新打开设置。";
+      this.refreshUI();
+    });
   }
 
   setMode(mode) {
@@ -1320,7 +1328,7 @@ class ChineseNotesSettings extends PluginSettingTab {
       const box = element(doc, "div", "pzn-card");
       new Setting(box).setName(title).setHeading();
       if (desc) box.append(element(doc, "p", "pzn-muted", desc));
-      panel.append(box);
+      stack.append(box);
       return box;
     };
     const fields = (parent) => {
@@ -1349,7 +1357,9 @@ class ChineseNotesSettings extends PluginSettingTab {
       return el;
     };
 
-    panel.append(element(doc, "p", "pzn-mode-caption", "设置窗口的尺寸与布局。档位样式由 Amos 美化包 CSS 片段提供，改动即时生效。"));
+    // 这一页的说明放在页头 overview 里（切页签时会跟着换），面板内不再重复一遍
+    const stack = element(doc, "div", "pzn-window-cards");
+    panel.append(stack);
 
     /* 卡片 1：尺寸记忆 */
     const memory = card("窗口尺寸记忆", "记住拖动后的窗口大小与位置，下次打开设置直接恢复；首次使用按下面的宽高预置。");
@@ -1560,11 +1570,19 @@ class ChineseNotesSettings extends PluginSettingTab {
       const tab = r.tabButtons[mode];
       tab.setAttribute("aria-selected", String(this.mode === mode)); tab.tabIndex = this.mode === mode ? 0 : -1;
     }
+    // 页头/页脚是翻译服务的语境（插件清单、"查看插件列表"、额度说明），
+    // 切到「设置窗口」时换成这一页自己的说明，避免张冠李戴
+    const windowMode = this.mode === "window";
+    r.heading.setName(windowMode ? "设置窗口" : "插件翻译");
+    r.listButton.hidden = windowMode;
+    r.footer.hidden = windowMode;
+    r.summary.textContent = windowMode
+      ? "记住窗口尺寸，调节内容区与左栏宽度；样式来自 Amos 美化包 CSS，改动即时生效。"
+      : (this.translationSummary || "正在读取插件清单…");
     let missing = null, aiMissing = null;
     if (this.manifests) {
       missing = this.manifests.filter(m => needsTranslation(p.data, m)).length;
       aiMissing = this.manifests.filter(m => needsAIAnalysis(p.data, m)).length;
-      r.summary.textContent = `已安装 ${this.manifests.length} 个插件 · 名称与说明优先使用内置资料`;
     }
     r.freeButton.hidden = missing === 0 || missing === null;
     r.freeButton.disabled = busy;

@@ -254,6 +254,9 @@
 .pzn-advanced .pzn-field { margin-top: 13px; }
 .pzn-small { margin: 8px 0 0; font-size: var(--font-ui-smaller); }
 
+/* 设置窗口页：两张卡片上下分开，别糊成一块 */
+.pzn-window-cards { display: grid; gap: 18px; }
+
 /* 设置窗口页：尺寸记忆的操作行 + 左栏宽度滑块 */
 .pzn-window-actions {
   display: flex; align-items: center; justify-content: space-between; gap: 14px;
