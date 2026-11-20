@@ -679,7 +679,7 @@
   justify-content: flex-end;
   align-items: center;
   gap: 8px;
-  /* 卡片窄时整行换行，而不是把「安装时间/更新时间」压成两行小字 */
+  /* 卡片窄时整行换行：日期块按整块落到第二行，不会被压碎 */
   flex-wrap: wrap;
   row-gap: 6px;
   margin-top: auto;
@@ -689,11 +689,13 @@
 /* 卡片本身作为尺寸容器：卡片一窄，就让日期独占一行，
    右侧「分组胶囊 + 齿轮 + ⋯ + 开关」整体落到第二行——
    否则会被日期挤成「日期 / 胶囊+齿轮 / ⋯+开关」三行，按钮散架。
+   日期改成纵排两行后宽度只有原来一半，阈值从 520 降到 430：
+   常见宽度下日期和按钮组能舒舒服服待在同一行。
    选择器要压过下面基础规则 `.pzn-card-dates`（那个规则在源码里更靠后），
    否则同为 (0,1,0) 会被后写的 `flex: 0 0 auto` 盖掉 */
 .pzn-plugin-list > .setting-item.pzn-numbered-row { container-type: inline-size; }
 
-@container (max-width: 520px) {
+@container (max-width: 430px) {
   .pzn-plugin-list > .setting-item.pzn-numbered-row .pzn-card-dates {
     flex: 1 0 100%;
     margin-inline-end: 0;
@@ -745,18 +747,22 @@
 
 .pzn-card-dates {
   display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: 4px 14px;
+  /* 纵排：更新时间在上、安装时间在下（DOM 顺序即视觉顺序，不靠 order 反排） */
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
   /* 已挪进控制区最前面：auto 右外边距把它顶到卡片左下角，右侧按钮组仍贴右。
-     flex: 0 0 auto 保证它不参与压缩——空间不够时由父级换行，而不是把两段日期拆成两行 */
+     flex: 0 0 auto 保证它不参与压缩——空间不够时由父级换行，而不是把两段日期拆开 */
   flex: 0 0 auto;
   margin-inline-end: auto;
   color: var(--text-faint);
   font-size: var(--font-ui-smaller);
+  line-height: 1.5;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+
+.pzn-card-date { display: block; }
 
 .pzn-card-settings {
   flex: 0 0 auto;

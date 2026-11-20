@@ -2519,7 +2519,9 @@ class PluginChineseNotes extends Plugin {
     const dates = element(doc, "div", "pzn-card-dates");
     const installed = element(doc, "span", "pzn-card-date");
     const updated = element(doc, "span", "pzn-card-date");
-    dates.append(installed, updated);
+    // 纵排两行：更新时间在上、安装时间在下。日期整块因此只有原来一半宽，
+    // 窄卡片也能跟右侧按钮组同处一行，不必单独占一行。
+    dates.append(updated, installed);
     const gear = element(doc, "button", "pzn-card-settings clickable-icon");
     gear.type = "button";
     setIcon(gear, "settings");
