@@ -20,7 +20,7 @@ const context = {
 };
 vm.createContext(context);
 vm.runInContext(fs.readFileSync(path.join(__dirname, "main.js"), "utf8") +
-  "\nmodule.exports.testAPI = { BUILTINS, managementData, sortPlugins, rowEnabled, groupScopeStat, parseData, getNote, chunks, endpointUrl, aiNote, fingerprint, ChineseNotesSettings, PROVIDERS, settingsSignature, needsTranslation, releaseTagCandidates, sameTag, updateTargetOf };", context);
+  "\nmodule.exports.testAPI = { BUILTINS, managementData, sortPlugins, rowEnabled, groupScopeStat, windowData, parseData, getNote, chunks, endpointUrl, aiNote, fingerprint, ChineseNotesSettings, PROVIDERS, settingsSignature, needsTranslation, releaseTagCandidates, sameTag, updateTargetOf };", context);
 const Plugin = context.module.exports;
 const { parseData, getNote } = Plugin.testAPI;
 const { chunks, endpointUrl, aiNote, fingerprint } = Plugin.testAPI;
@@ -28,6 +28,7 @@ const { ChineseNotesSettings } = Plugin.testAPI;
 const { PROVIDERS, settingsSignature, needsTranslation } = Plugin.testAPI;
 const { releaseTagCandidates, sameTag, updateTargetOf } = Plugin.testAPI;
 const { groupScopeStat, managementData } = Plugin.testAPI;
+const { windowData } = Plugin.testAPI;
 
 test("更新说明：tag 候选同时覆盖 2.12.0 与 v2.12.0 两种写法", () => {
   // 跨 realm 的数组不能直接 deepEqual，用 JSON 串比
@@ -628,6 +629,34 @@ test("统计行「当前分组」徽标：全部分组不显示，未分组与�
   assert.equal(read("g-b"), '{"name":"效率","count":1}');
   // 分组已被删除（filter 指向不存在的 id）时不显示幽灵分组
   assert.equal(read("g-gone"), "null");
+});
+
+test("设置窗口配置归一化：非法值回落默认，宽高与滑块值各自夹在合法区间", () => {
+  assert.equal(JSON.stringify(windowData(null)),
+    '{"defaultWidth":1200,"defaultHeight":850,"contentWidth":"full","navMode":"custom","navWidthPx":260}');
+  const custom = windowData({ defaultWidth: "980", defaultHeight: 1e9, contentWidth: "weird", navMode: "follow", navWidthPx: 999 });
+  assert.equal(custom.defaultWidth, 980);
+  assert.equal(custom.defaultHeight, 4320);
+  // 未知档位回落默认（full），合法档位原样保留
+  assert.equal(custom.contentWidth, "full");
+  assert.equal(custom.navMode, "follow");
+  assert.equal(custom.navWidthPx, 420);
+  const kept = windowData({ contentWidth: "default", navMode: "official", navWidthPx: 190 });
+  assert.equal(kept.contentWidth, "default");
+  assert.equal(kept.navMode, "official");
+  assert.equal(kept.navWidthPx, 210);
+});
+
+test("设置窗口配置随数据落盘，旧数据没有该字段时回落默认", () => {
+  const base = { schemaVersion: 2, entries: {}, settings: { endpoint: "", model: "", secretId: "", provider: "deepseek" } };
+  assert.equal(JSON.stringify(parseData(base).window),
+    '{"defaultWidth":1200,"defaultHeight":850,"contentWidth":"full","navMode":"custom","navWidthPx":260}');
+  const saved = parseData({ ...base, window: { defaultWidth: 1000, defaultHeight: 700, contentWidth: "follow", navMode: "official", navWidthPx: 300 } });
+  assert.equal(saved.window.defaultWidth, 1000);
+  assert.equal(saved.window.contentWidth, "follow");
+  assert.equal(saved.window.navWidthPx, 300);
+  // 保存后重新解析仍然稳定（不会被归一化写坏）
+  assert.equal(JSON.stringify(parseData(JSON.parse(JSON.stringify(saved))).window), JSON.stringify(saved.window));
 });
 
 test("分组保存失败保留旧状态，并发保存不丢失其他管理设置", async () => {

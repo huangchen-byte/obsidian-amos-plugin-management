@@ -662,6 +662,64 @@ function groupScopeStat(management, ids) {
   return { name, count };
 }
 
+/* ── 设置窗口：尺寸记忆 + 界面优化（原 Amos Toolkit 平移过来） ─────────────────
+   档位样式本体留在 Amos 美化包 CSS 片段里，这里只负责挂 body class、
+   逐窗口注入 --amos-settings-nav-width 变量，以及接管原生 popoutStorageKey。 */
+
+const WINDOW_DEFAULTS = Object.freeze({
+  defaultWidth: 1200, defaultHeight: 850,
+  contentWidth: "full", navMode: "custom", navWidthPx: 260,
+});
+
+/* 档位 → body class；null 档不挂 class，自然回落官方默认 */
+const CONTENT_WIDTH_CLASSES = { follow: "amos-settings-width-follow", full: "amos-settings-width-full", default: null };
+const NAV_MODE_CLASSES = { custom: "amos-settings-nav-custom", follow: "amos-settings-nav-follow", official: null };
+
+const NAV_WIDTH_MIN = 210, NAV_WIDTH_MAX = 420, NAV_WIDTH_STEP = 10;
+
+/* 记忆键沿用 Amos Toolkit 的名字：换插件不丢已记住的窗口尺寸与位置 */
+const SETTINGS_MEMORY_KEY = "amos-settings-window";
+/* 逐窗口注入的变量 style 标签（与 Toolkit 的 amos-toolkit-vars 区分，两个插件并存时不打架） */
+const WINDOW_VARS_STYLE_ID = "pzn-settings-window-vars";
+
+function clampNumber(value, min, max, fallback) {
+  const n = typeof value === "string" ? Number.parseFloat(value) : value;
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(n)));
+}
+
+function windowData(raw) {
+  const value = record(raw) ? raw : {};
+  return {
+    defaultWidth: clampNumber(value.defaultWidth, 400, 7680, WINDOW_DEFAULTS.defaultWidth),
+    defaultHeight: clampNumber(value.defaultHeight, 300, 4320, WINDOW_DEFAULTS.defaultHeight),
+    contentWidth: Object.hasOwn(CONTENT_WIDTH_CLASSES, value.contentWidth) ? value.contentWidth : WINDOW_DEFAULTS.contentWidth,
+    navMode: Object.hasOwn(NAV_MODE_CLASSES, value.navMode) ? value.navMode : WINDOW_DEFAULTS.navMode,
+    navWidthPx: clampNumber(value.navWidthPx, NAV_WIDTH_MIN, NAV_WIDTH_MAX, WINDOW_DEFAULTS.navWidthPx),
+  };
+}
+
+/** 清掉 body 上全部档位 class（含 Style Settings 时代遗留的旧档） */
+function clearChromeClasses(body) {
+  if (!body) return;
+  for (const cls of [...body.classList]) {
+    if (cls.startsWith("amos-settings-width-") || cls.startsWith("amos-settings-nav-")) body.classList.remove(cls);
+  }
+}
+
+/** 逐窗口维护左栏宽度变量：px 为 null 表示移除注入（回落 follow / official 档） */
+function applyNavWidthVar(doc, px) {
+  if (typeof doc?.getElementById !== "function") return;
+  const existing = doc.getElementById(WINDOW_VARS_STYLE_ID);
+  if (px === null) { existing?.remove(); return; }
+  const css = `:root { --amos-settings-nav-width: ${px}px; }`;
+  if (existing) { if (existing.textContent !== css) existing.textContent = css; return; }
+  const style = doc.createElement("style");
+  style.id = WINDOW_VARS_STYLE_ID;
+  style.textContent = css;
+  doc.head?.append(style);
+}
+
 function sortSelect(doc, label) {
   const wrapper = element(doc, "label", "pzn-sort-label", label);
   const select = element(doc, "select", "dropdown");
@@ -943,7 +1001,7 @@ function optionsSelect(doc, label, options) {
 
 function parseData(raw) {
   const entries = Object.create(null);
-  const empty = { schemaVersion: 2, entries, cache: Object.create(null), settings: { ...DEFAULT_SETTINGS, provider: "deepseek" }, profiles: Object.create(null), connection: null, usage: { date: "", chars: 0 }, management: managementData(null) };
+  const empty = { schemaVersion: 2, entries, cache: Object.create(null), settings: { ...DEFAULT_SETTINGS, provider: "deepseek" }, profiles: Object.create(null), connection: null, usage: { date: "", chars: 0 }, management: managementData(null), window: windowData(null) };
   if (raw === null || raw === undefined) return empty;
   if (!record(raw) || ![1, 2].includes(raw.schemaVersion) || !record(raw.entries)) {
     throw new Error("备注文件格式不兼容；已停止加载，避免覆盖原数据");
@@ -956,6 +1014,7 @@ function parseData(raw) {
     };
   }
   empty.management = managementData(raw.management);
+  empty.window = windowData(raw.window);
   // 设置页翻译功能已移除；旧版词典原样保留，避免写回时误删用户数据。
   if (record(raw.uiTranslations)) empty.uiTranslations = raw.uiTranslations;
   if (raw.schemaVersion === 1) return empty;
@@ -1189,7 +1248,7 @@ class ChineseNotesSettings extends PluginSettingTab {
     root.append(header, summary);
     const tabs = element(doc, "div", "pzn-mode-tabs"); tabs.setAttribute("role", "tablist");
     const panels = {}, tabButtons = {};
-    const modes = [["service", "AI 服务配置"], ["free", "免费翻译服务"]];
+    const modes = [["service", "AI 服务配置"], ["free", "免费翻译服务"], ["window", "设置窗口"]];
     for (const [index, [mode, title]] of modes.entries()) {
       const tab = button(tabs, title, () => this.setMode(mode), "pzn-mode-tab");
       tab.id = `pzn-tab-${mode}`; tab.setAttribute("role", "tab"); tab.setAttribute("aria-controls", `pzn-panel-${mode}`);
@@ -1203,7 +1262,7 @@ class ChineseNotesSettings extends PluginSettingTab {
       panel.id = `pzn-panel-${mode}`; panel.setAttribute("role", "tabpanel"); panel.setAttribute("aria-labelledby", tab.id);
       panels[mode] = panel; tabButtons[mode] = tab;
     }
-    root.append(tabs, panels.service, panels.free);
+    root.append(tabs, panels.service, panels.free, panels.window);
     panels.service.append(element(doc, "p", "pzn-mode-caption", "配置一次，用于插件名称与说明的翻译和生成。"));
     const form = element(doc, "div", "pzn-form"); panels.service.append(form);
     const aiSection = element(doc, "div", "pzn-card pzn-ai-step");
@@ -1233,6 +1292,7 @@ class ChineseNotesSettings extends PluginSettingTab {
     const quotaMeter = element(doc, "progress", "pzn-quota-meter"); quotaMeter.max = DAILY_BUDGET; quotaMeter.setAttribute("aria-label", "今日免费翻译额度使用量");
     quota.append(quotaHeader, quotaMeter, element(doc, "small", "pzn-muted", "名称与说明的翻译共用额度，已有译文不消耗额度。"));
     panels.free.append(quota, freeGrid, uiProgress);
+    this.renderWindowPanel(panels.window);
     const footer = element(doc, "footer", "pzn-footer");
     button(footer, "帮助与额度说明", () => this.showHelp(), "pzn-text-button"); root.append(footer);
     this.refs = { root, summary, panels, tabButtons, freeButton, freeStatus, aiButton, aiStatus,
@@ -1245,8 +1305,129 @@ class ChineseNotesSettings extends PluginSettingTab {
   }
 
   setMode(mode) {
-    if (!["service", "free"].includes(mode)) return;
+    if (!["service", "free", "window"].includes(mode)) return;
     this.mode = mode; this.refreshUI();
+  }
+
+  /**
+   * Tab 3：设置窗口 —— 尺寸记忆 + 界面优化。
+   * 版式沿用本页的卡片 / 两列表单；档位样式在 Amos 美化包 CSS 里，
+   * 这里只切换 body class 与 --amos-settings-nav-width 变量（逐窗口注入）。
+   */
+  renderWindowPanel(panel) {
+    const doc = panel.ownerDocument, plugin = this.owner;
+    const card = (title, desc) => {
+      const box = element(doc, "div", "pzn-card");
+      new Setting(box).setName(title).setHeading();
+      if (desc) box.append(element(doc, "p", "pzn-muted", desc));
+      panel.append(box);
+      return box;
+    };
+    const fields = (parent) => {
+      const grid = element(doc, "div", "pzn-form-fields");
+      parent.append(grid);
+      const field = (text, control) => {
+        const label = element(doc, "label", "pzn-field");
+        label.append(element(doc, "span", "pzn-field-name", text), control);
+        grid.append(label);
+        return label;
+      };
+      return { grid, field };
+    };
+    const select = (value, options) => {
+      const el = element(doc, "select", "dropdown");
+      for (const [id, text] of options) {
+        const option = element(doc, "option", "", text); option.value = id; el.append(option);
+      }
+      el.value = value;
+      return el;
+    };
+    const number = (value, min, max) => {
+      const el = element(doc, "input");
+      el.type = "number"; el.min = String(min); el.max = String(max); el.step = "10";
+      el.value = String(value);
+      return el;
+    };
+
+    panel.append(element(doc, "p", "pzn-mode-caption", "设置窗口的尺寸与布局。档位样式由 Amos 美化包 CSS 片段提供，改动即时生效。"));
+
+    /* 卡片 1：尺寸记忆 */
+    const memory = card("窗口尺寸记忆", "记住拖动后的窗口大小与位置，下次打开设置直接恢复；首次使用按下面的宽高预置。");
+    const { field } = fields(memory);
+    const width = number(plugin.windowConfig.defaultWidth, 400, 7680);
+    const height = number(plugin.windowConfig.defaultHeight, 300, 4320);
+    field("默认宽度（px）", width); field("默认高度（px）", height);
+    const commitSize = () => plugin.saveWindowConfig({
+      defaultWidth: clampNumber(width.value, 400, 7680, WINDOW_DEFAULTS.defaultWidth),
+      defaultHeight: clampNumber(height.value, 300, 4320, WINDOW_DEFAULTS.defaultHeight),
+    }).then(() => {
+      width.value = String(plugin.windowConfig.defaultWidth);
+      height.value = String(plugin.windowConfig.defaultHeight);
+    }).catch((error) => new Notice(`保存失败：${error.message}`));
+    width.addEventListener("change", commitSize); height.addEventListener("change", commitSize);
+    const memoryRow = element(doc, "div", "pzn-window-actions");
+    const remembered = element(doc, "span", "pzn-muted", "");
+    const refreshRemembered = () => {
+      const size = plugin.rememberedWindowSize();
+      remembered.textContent = `当前记忆 ${size.width} × ${size.height}`;
+    };
+    refreshRemembered();
+    const reset = element(doc, "button", "pzn-text-button", "重置为默认"); reset.type = "button";
+    reset.addEventListener("click", () => { plugin.resetSettingsWindowMemory(); refreshRemembered(); });
+    memoryRow.append(remembered, reset); memory.append(memoryRow);
+
+    /* 卡片 2：界面优化 */
+    const optimize = card("界面优化", "内容区与左侧导航的宽度档位；「官方默认」不覆盖任何样式。");
+    const optimizeFields = fields(optimize);
+    const contentWidth = select(plugin.windowConfig.contentWidth, [
+      ["follow", "跟随窗口 90%（推荐）"], ["full", "全宽 100%"], ["default", "官方默认 700px 居中"],
+    ]);
+    contentWidth.addEventListener("change", () => {
+      plugin.saveWindowConfig({ contentWidth: contentWidth.value });
+    });
+    optimizeFields.field("内容宽度", contentWidth);
+    const navMode = select(plugin.windowConfig.navMode, [
+      ["custom", "自定义宽度（拖动滑块）"], ["follow", "跟随窗口 25%（无封顶）"], ["official", "官方默认（封顶 250px）"],
+    ]);
+    optimizeFields.field("左侧导航宽度", navMode);
+
+    const sliderField = element(doc, "label", "pzn-field pzn-field-wide");
+    sliderField.append(element(doc, "span", "pzn-field-name", "左栏宽度"));
+    const sliderRow = element(doc, "div", "pzn-slider-row");
+    const range = element(doc, "input", "pzn-slider");
+    range.type = "range"; range.min = String(NAV_WIDTH_MIN); range.max = String(NAV_WIDTH_MAX);
+    range.step = String(NAV_WIDTH_STEP); range.value = String(plugin.windowConfig.navWidthPx);
+    range.setAttribute("aria-label", "左侧导航宽度");
+    const value = element(doc, "span", "pzn-slider-value", `${plugin.windowConfig.navWidthPx}px`);
+    sliderRow.append(range, value);
+    sliderField.append(sliderRow);
+    optimizeFields.grid.append(sliderField);
+    const fillPercent = () => `${Math.round(((Number(range.value) - NAV_WIDTH_MIN) / (NAV_WIDTH_MAX - NAV_WIDTH_MIN)) * 100)}%`;
+    const syncSlider = () => {
+      const custom = plugin.windowConfig.navMode === "custom";
+      sliderField.dataset.disabled = String(!custom);
+      range.disabled = !custom;
+      range.value = String(plugin.windowConfig.navWidthPx);
+      value.textContent = `${plugin.windowConfig.navWidthPx}px`;
+      range.style.setProperty("--pzn-slider-fill", fillPercent());
+    };
+    syncSlider();
+    navMode.addEventListener("change", () => {
+      plugin.saveWindowConfig({ navMode: navMode.value });
+      syncSlider();
+    });
+    // 拖动只改内存里的值（实时生效、不落盘）；松手才写入 data.json
+    range.addEventListener("input", () => {
+      const px = clampNumber(range.value, NAV_WIDTH_MIN, NAV_WIDTH_MAX, plugin.windowConfig.navWidthPx);
+      value.textContent = `${px}px`;
+      range.style.setProperty("--pzn-slider-fill", fillPercent());
+      plugin.windowConfig.navWidthPx = px;
+      plugin.applyWindowChrome(true);
+    });
+    range.addEventListener("change", () => { plugin.saveWindowConfig({ navWidthPx: plugin.windowConfig.navWidthPx }); });
+
+    optimize.append(element(doc, "p", "pzn-muted pzn-small",
+      "原 Amos Toolkit 的「设置窗口尺寸记忆」与「界面优化」已并入这里；MCP 样式探测服务已下线。"));
   }
 
   showHelp() {
@@ -1633,17 +1814,25 @@ class PluginChineseNotes extends Plugin {
     this.register(() => this.dispose());
     this.settingsTab = new ChineseNotesSettings(this.app, this);
     this.addSettingTab(this.settingsTab);
+    // 设置窗口：尺寸记忆接管 + 界面优化档位（原 Amos Toolkit 的能力）
+    this.windowConfig = windowData(this.data.window);
+    this.applySettingsWindowMemory();
+    this.applyWindowChrome(true);
+    this.addCommand({ id: "reset-settings-window-size", name: "重置设置窗口尺寸记忆",
+      callback: () => this.resetSettingsWindowMemory() });
     this.app.workspace.onLayoutReady(() => {
       if (this.stopped) return;
       this.watchDocument(this.app.workspace.containerEl.ownerDocument);
       this.app.workspace.iterateAllLeaves((leaf) => this.watchDocument(leaf.view.containerEl.ownerDocument));
       this.syncActiveDocument();
+      this.applyWindowChrome(true);
     });
     // Settings can pop out without a WorkspaceWindow / window-open event.
     // Use the public activeDocument global to discover these focused windows.
     this.registerInterval(window.setInterval(() => this.syncActiveDocument(), 500));
     this.registerEvent(this.app.workspace.on("window-open", (_workspaceWindow, win) => {
       this.watchDocument(win.document);
+      this.applyWindowChrome();
     }));
     this.registerEvent(this.app.workspace.on("window-close", (_workspaceWindow, win) => {
       this.unwatchDocument(win.document);
@@ -1656,6 +1845,93 @@ class PluginChineseNotes extends Plugin {
     for (const doc of this.documents.keys()) {
       if (doc.defaultView?.closed) this.unwatchDocument(doc);
     }
+    // 新出现的窗口（设置 popout 常常没有 window-open 事件）补挂档位 class 与变量
+    this.applyWindowChrome();
+  }
+
+  /* ── 设置窗口：尺寸记忆 + 界面优化（自 Amos Toolkit 平移） ─────────────── */
+
+  /** 主窗口 + 各 popout/floating 窗口 */
+  allWindows() {
+    const wins = typeof window === "undefined" ? [] : [window];
+    const seen = new Set(wins);
+    const walk = (node) => {
+      if (!node || typeof node !== "object") return;
+      if (node.win && !seen.has(node.win)) { seen.add(node.win); wins.push(node.win); }
+      if (Array.isArray(node.children)) for (const child of node.children) walk(child);
+    };
+    try { walk(this.app.workspace?.floatingSplit); } catch { /* 宿主内部结构变更时忽略 */ }
+    return wins;
+  }
+
+  windowDocuments() {
+    const docs = new Set();
+    for (const doc of this.documents.keys()) if (!doc.defaultView?.closed) docs.add(doc);
+    for (const win of this.allWindows()) if (win.document) docs.add(win.document);
+    return [...docs];
+  }
+
+  /** 把当前档位应用到所有窗口；签名与文档集合都没变时直接跳过（500ms 轮询会反复调用） */
+  applyWindowChrome(force = false) {
+    const config = this.windowConfig || windowData(this.data?.window);
+    const signature = `${config.contentWidth}|${config.navMode}|${config.navWidthPx}`;
+    const docs = this.windowDocuments();
+    const applied = this.chromeApplied;
+    if (!force && applied && applied.signature === signature &&
+        applied.docs.length === docs.length && docs.every((doc) => applied.docs.includes(doc))) return;
+    const widthClass = CONTENT_WIDTH_CLASSES[config.contentWidth] || null;
+    const navClass = NAV_MODE_CLASSES[config.navMode] || null;
+    const navPx = config.navMode === "custom"
+      ? clampNumber(config.navWidthPx, NAV_WIDTH_MIN, NAV_WIDTH_MAX, WINDOW_DEFAULTS.navWidthPx) : null;
+    for (const doc of docs) {
+      clearChromeClasses(doc.body);
+      if (doc.body) {
+        if (widthClass) doc.body.classList.add(widthClass);
+        if (navClass) doc.body.classList.add(navClass);
+      }
+      applyNavWidthVar(doc, navPx);
+    }
+    this.chromeApplied = { signature, docs };
+  }
+
+  clearWindowChrome() {
+    for (const doc of this.windowDocuments()) {
+      clearChromeClasses(doc.body);
+      if (typeof doc.getElementById === "function") doc.getElementById(WINDOW_VARS_STYLE_ID)?.remove();
+    }
+    this.chromeApplied = null;
+  }
+
+  /** 接管原生 popoutStorageKey：第一次使用时按默认宽高预置一份记忆 */
+  applySettingsWindowMemory() {
+    const setting = this.app.setting;
+    if (!setting) return;
+    setting.popoutStorageKey = SETTINGS_MEMORY_KEY;
+    if (!this.app.loadLocalStorage(SETTINGS_MEMORY_KEY)) {
+      this.app.saveLocalStorage(SETTINGS_MEMORY_KEY,
+        { width: this.windowConfig.defaultWidth, height: this.windowConfig.defaultHeight });
+    }
+  }
+
+  resetSettingsWindowMemory() {
+    this.app.saveLocalStorage(SETTINGS_MEMORY_KEY,
+      { width: this.windowConfig.defaultWidth, height: this.windowConfig.defaultHeight });
+    new Notice("设置窗口尺寸记忆已重置，重新打开设置窗口生效");
+  }
+
+  /** 当前记住的窗口尺寸（设置页展示用；没有记忆时回落到默认值） */
+  rememberedWindowSize() {
+    const stored = this.app.loadLocalStorage(SETTINGS_MEMORY_KEY);
+    const width = record(stored) ? clampNumber(stored.width, 400, 7680, this.windowConfig.defaultWidth) : this.windowConfig.defaultWidth;
+    const height = record(stored) ? clampNumber(stored.height, 300, 4320, this.windowConfig.defaultHeight) : this.windowConfig.defaultHeight;
+    return { width, height };
+  }
+
+  /** 保存窗口配置：先本地生效再落盘，滑块拖动时不走整页刷新 */
+  saveWindowConfig(patch) {
+    this.windowConfig = windowData({ ...this.windowConfig, ...patch });
+    this.applyWindowChrome(true);
+    return this.commit((data) => ({ ...data, window: { ...this.windowConfig } }));
   }
 
   commit(change) {
@@ -2697,6 +2973,9 @@ class PluginChineseNotes extends Plugin {
     this.cancelTask();
     for (const editor of [...this.editors]) editor.close();
     for (const doc of [...this.documents.keys()]) this.unwatchDocument(doc);
+    // 还设置窗口记忆的实例属性 + 撤掉档位 class / 变量，卸载后回到官方样式
+    if (this.app.setting?.popoutStorageKey === SETTINGS_MEMORY_KEY) this.app.setting.popoutStorageKey = null;
+    this.clearWindowChrome();
   }
 }
 
