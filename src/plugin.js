@@ -1577,7 +1577,7 @@ class ChineseNotesSettings extends PluginSettingTab {
     r.listButton.hidden = windowMode;
     r.footer.hidden = windowMode;
     r.summary.textContent = windowMode
-      ? "记住窗口尺寸，调节内容区与左栏宽度；样式来自 Amos 美化包 CSS，改动即时生效。"
+      ? "记住窗口尺寸，调节内容区与左栏宽度；改动即时生效。"
       : (this.translationSummary || "正在读取插件清单…");
     let missing = null, aiMissing = null;
     if (this.manifests) {
