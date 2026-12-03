@@ -9,3 +9,4 @@ data.json
 .env.*
 *.log
 *.zip
+.agents
