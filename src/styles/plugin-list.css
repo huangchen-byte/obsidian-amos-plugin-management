@@ -1,0 +1,289 @@
+/* Keep native nodes and their handlers in place; only their visual order changes. */
+.pzn-ordered {
+  display: flex;
+  flex-direction: column;
+}
+
+.pzn-side-alias {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  font-weight: normal;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.pzn-side-numbered {
+  position: relative;
+  display: block;
+  /* 预留位要覆盖徽标真实宽度（含边框与内边距），否则会压到插件名上 */
+  padding-inline-start: 34px;
+  /* 没有中文别名时标题只有一行，18px 的徽标会把这一行撑破、压到相邻项上；
+     给个最小高度，让徽标始终有落脚空间 */
+  min-height: 24px;
+}
+
+.pzn-side-number {
+  position: absolute;
+  inset-inline-start: 0;
+  /* 垂直居中：单行时居那一行，有中文别名（两行）时居中于整体，不再吊在第一行顶上 */
+  top: 50%;
+  transform: translateY(-50%);
+  box-sizing: border-box;
+  min-width: 26px;
+  max-width: 34px;
+  height: 18px;
+  padding: 0 4px;
+  border: 1px solid color-mix(in srgb, var(--text-accent) 35%, transparent);
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--text-accent) 10%, transparent);
+  color: var(--text-accent);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+/* 侧栏搜索框（替代原来的「默认顺序」下拉） */
+.pzn-side-search {
+  margin: 0 8px 8px;
+}
+
+.pzn-side-search input {
+  width: 100%;
+  height: 30px;
+  padding: 5px 12px;
+  border-radius: 20px;
+  font-size: var(--font-ui-smaller);
+}
+
+.pzn-side-hidden { display: none !important; }
+
+.pzn-sort-label,
+.pzn-filter-label,
+.pzn-group-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+.pzn-list-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+/* 排序放最左，状态/分组/管理分组靠右 */
+.pzn-list-controls > .pzn-sort-label { margin-inline-end: auto; }
+
+/* 每个筛选做成一枚胶囊：左边灰色字段名 + 右边无边框下拉 */
+.pzn-list-controls > .pzn-sort-label,
+.pzn-list-controls > .pzn-filter-label {
+  height: 30px;
+  padding: 0 4px 0 12px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 999px;
+  background: var(--background-primary);
+  transition: border-color .12s ease, background-color .12s ease;
+}
+
+.pzn-list-controls > .pzn-sort-label:hover,
+.pzn-list-controls > .pzn-filter-label:hover {
+  border-color: var(--background-modifier-border-hover, var(--text-faint));
+}
+
+.pzn-list-controls select.dropdown {
+  height: 26px;
+  min-width: 0;
+  max-width: 215px;
+  padding: 0 22px 0 8px;
+  border: 0;
+  border-radius: 999px;
+  background-color: transparent;
+  box-shadow: none;
+  color: var(--text-normal);
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-medium, 500);
+}
+
+.pzn-list-controls select.dropdown:hover { background-color: var(--background-modifier-hover); }
+.pzn-list-controls select.dropdown:focus { box-shadow: none; }
+
+/* 管理分组：描边主按钮，与三个筛选胶囊同高同圆角 */
+.pzn-list-controls > .pzn-manage-groups {
+  height: 30px;
+  padding: 0 14px;
+  border: 1px solid var(--interactive-accent);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--interactive-accent);
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-medium, 500);
+  box-shadow: none;
+}
+
+.pzn-list-controls > .pzn-manage-groups:hover {
+  background: color-mix(in srgb, var(--interactive-accent) 12%, transparent);
+  color: var(--interactive-accent);
+}
+
+.pzn-group-toggle { cursor: pointer; white-space: nowrap; }
+.pzn-group-toggle input { margin: 0; }
+.pzn-list-controls button { font-size: var(--font-ui-smaller); }
+
+.pzn-list-toolbar {
+  order: -1;
+  padding: 12px 16px 14px;
+}
+.pzn-list-status { margin-top: 10px; color: var(--text-muted); font-size: var(--font-ui-smaller); }
+
+.pzn-list-search,
+.pzn-list-search input {
+  display: block;
+  width: 100%;
+}
+
+.pzn-list-search input {
+  border-radius: 20px;
+  padding: 7px 14px;
+  margin-bottom: 12px;
+}
+
+.pzn-native-search,
+.pzn-plugin-list > .pzn-row-hidden,
+.pzn-row-number[hidden],
+.pzn-side-alias[hidden],
+.pzn-alias[hidden],
+.pzn-list-status[hidden] {
+  display: none !important;
+}
+
+.pzn-plugin-list > .pzn-numbered-row {
+  position: relative;
+}
+
+.pzn-plugin-list > .pzn-numbered-row > .setting-item-info {
+  margin-inline-start: 40px;
+}
+
+.pzn-row-number {
+  position: absolute;
+  inset-inline-start: 16px;
+  top: 16px;
+  min-width: 26px;
+  height: 23px;
+  padding: 0 4px;
+  border: 1px solid color-mix(in srgb, var(--text-accent) 35%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--text-accent) 10%, transparent);
+  color: var(--text-accent);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 21px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.pzn-plugin-list > button.pzn-group-heading {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 12px 16px;
+  margin: 0;
+  height: auto;
+  border: 0;
+  border-top: 1px solid var(--background-modifier-border);
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  color: var(--text-normal);
+  text-align: start;
+  font-size: var(--font-ui-small);
+  font-weight: var(--font-semibold);
+  cursor: pointer;
+}
+
+.pzn-group-arrow { width: 12px; color: var(--text-muted); }
+.pzn-group-count { color: var(--text-muted); font-size: var(--font-ui-smaller); font-weight: normal; }
+/* 卡片内的分组下拉：与工具栏三个筛选共用一套胶囊视觉语言
+   （label 当胶囊容器，select 去边框透明底，悬停才显底色）
+   max-width 取 145：实测下拉固有宽度 141（最长分组名「待评估插件（可删除）」），
+   卡在 128 会把长分组名截断，放宽后各卡片胶囊宽度一致且不丢字 */
+.pzn-row-group {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  height: 26px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 999px;
+  background: var(--background-primary);
+  transition: border-color .12s ease, background-color .12s ease;
+}
+
+.pzn-row-group:hover {
+  border-color: var(--background-modifier-border-hover, var(--text-faint));
+}
+
+.pzn-row-group select.dropdown {
+  height: 24px;
+  min-width: 0;
+  max-width: 145px;
+  padding: 0 22px 0 9px;
+  border: 0;
+  border-radius: 999px;
+  background-color: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-medium, 500);
+}
+
+.pzn-row-group select.dropdown:hover {
+  background-color: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.pzn-row-group select.dropdown:focus { box-shadow: none; }
+
+/* 「更新说明」按钮：贴在原生「更新」按钮左侧。
+   直接对齐原生按钮的尺寸与圆角（32px / radius-s / interactive-normal），
+   两颗按钮并排时像一个按钮组；做成胶囊反而会和右边的方形「更新」打架。
+   选择器要压过主题的 `.setting-item-control button`，否则背景色被主题改回去 */
+.pzn-plugin-list > .setting-item.pzn-numbered-row .pzn-release-button {
+  flex: 0 0 auto;
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--interactive-normal);
+  color: var(--text-normal);
+  font-size: var(--font-ui-small);
+  white-space: nowrap;
+}
+
+.pzn-plugin-list > .setting-item.pzn-numbered-row .pzn-release-button:hover {
+  background: var(--interactive-hover);
+  color: var(--text-normal);
+}
+.pzn-group-editor { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.pzn-group-name { flex: 1; min-width: 0; }
+.pzn-group-name input { width: 100%; }
+.pzn-group-editor button { flex-shrink: 0; font-size: var(--font-ui-smaller); }
+
+@media (max-width: 650px) {
+  .pzn-row-group select.dropdown { max-width: 96px; }
+  .pzn-sort-label select { max-width: 170px; }
+}

@@ -108,21 +108,29 @@ Obsidian 1.14.5+ 桌面版 · 无运行时依赖 · 无遥测 · MIT
 
 点「管理分组」新建分组，然后在卡片底部的下拉里选择归属。分组会出现在筛选下拉和分组标题下；删除分组后，插件自动回到「未分组」。
 
+### 界面汉化（插件与主题）
+
+设置 → Amos Extension Manager →「界面汉化」页签（或命令面板执行 **管理插件汉化**、**暂停／恢复已保存汉化**）：
+
+- 支持按需扫描已安装英文插件的 `main.js` 界面词条、访问设置页补全动态可见标签，以及汉化当前启用主题的 Style Settings 配置项（`@settings`）。
+- 词典（`ui-translations.json`）与断点续译进度（`ui-progress-*.json`）保存在本插件目录内；首次启动时若本目录无词典，会自动只读导入 `%APPDATA%/ObsidianBilingualAssistant` 中的已有桌面词典并保留原文件。
+- 汉化后离线应用，可随时切换「恢复英文 / 启用中文」或全局关闭显示，不修改任何插件源码、主题文件或笔记正文。
+
 ### 补全中文资料
 
-**免费路径**：设置 → Extension Index →「免费翻译服务」→ 免费补全名称与使用说明。
+**免费路径**：设置 → Amos Extension Manager →「插件简介」→ 免费翻译服务。
 
 - 只补缺失项，已有中文和你的个人备注不会被覆盖。
 - 名称是机器直译，品牌名、缩写可能保留原文。
 - 额度：MyMemory 官方额度为每天 5,000 字符，本插件按每库每天 4,500 字符保守保护；名称与说明的翻译共用同一额度。额度用尽时保留已有结果。
 
-**AI 路径**：设置 → Extension Index →「AI 服务配置」。
+**AI 路径**：设置 → Amos Extension Manager →「翻译服务」（公用配置）。
 
-1. 选择服务商与模型，填入 API Key。
-2. 点「保存并测试」，只验证连接，不会自动开始批量翻译。
-3. 回到「翻译名称与使用说明」点击执行。
+1. 选择服务商、通过 Obsidian 原生钥匙串控件关联 API Key、选择或获取模型。
+2. 点「保存并测试」，只验证连接，不会自动开始批量任务。
+3. 切到「插件简介」生成插件中文别名与说明，或在「界面汉化」中按需汉化插件与主题界面。
 
-预置 DeepSeek、通义千问（北京）、智谱 GLM、硅基流动、Kimi、OpenAI、本地 Ollama，以及任意兼容 Chat Completions 的自建地址（模型名可手填）。生成依据是插件介绍与公开 README 节选（最多 6,000 字符），**不读取你的笔记内容**。
+预置 DeepSeek、通义千问（北京）、智谱 GLM、硅基流动、Kimi、OpenAI、OpenRouter、本地 Ollama 及任意兼容 Chat Completions 的自建地址；同时支持 DeepL 与 DeepLX（仅用于插件与主题界面汉化）。生成简介依据插件介绍与公开 README 节选（最多 6,000 字符），**不读取你的笔记内容**。
 
 停止按钮会阻止后续请求并丢弃迟到结果；已经发出的请求仍可能在服务商侧完成并计费。
 
@@ -158,9 +166,11 @@ Obsidian 1.14.5+ 桌面版 · 无运行时依赖 · 无遥测 · MIT
 
 | 文件 | 内容 |
 | --- | --- |
-| `data.json` | 个人别名与说明、生成缓存、分组与筛选偏好、翻译用量、AI 服务配置（不含密钥明文） |
+| `data.json` | 个人别名与说明、生成缓存、分组与筛选偏好、翻译用量、服务配置（不含密钥明文） |
+| `ui-translations.json` | 已保存的插件与主题界面汉化词典，支持恢复英文或离线应用 |
+| `ui-progress-*.json` | 界面汉化断点续译进度，不作为正式词典显示 |
 | `release-notes.json` | 更新说明缓存，可随时删除，下次打开重新拉取 |
-| SecretStorage | API Key，由 Obsidian 保管 |
+| SecretStorage | API Key，由 Obsidian 钥匙串保管 |
 
 - 升级保留 `data.json`；降级或删除插件目录前请先备份。
 - 只支持桌面版（`isDesktopOnly`），移动端未做验证也不在声明范围内。
@@ -186,16 +196,17 @@ Obsidian 要先查到新版本。到「已安装插件」页点一次「检查�
 
 ## 开发
 
-`src/plugin.js` 是唯一源码，纯 CommonJS，无转译、无打包、无运行时依赖；`main.js` 由构建脚本原样复制生成。
+源码位于 `src/`（TypeScript），使用 `esbuild` 打包生成根目录 `main.js`（唯一打包运行时依赖为 `acorn`）。
 
 ```bash
-npm ci
-npm run build   # 校验 src/plugin.js 并同步到 main.js
-npm test        # Node 内置测试运行器
+npm ci --ignore-scripts
+npm run check   # TypeScript 类型检查
+npm run build   # 从 src/main.ts 打包生成 main.js
+npm test        # Vitest 自动化测试
 ```
 
-- 测试覆盖排序/筛选/分组、数据迁移、翻译与 AI 响应解析、Release 说明解析、构建产物一致性等，当前 65 项全部通过。
-- 修改 `src/plugin.js` 后必须重新 `npm run build`，否则「构建一致」测试会失败。
+- 测试覆盖排序/筛选/分组、数据迁移、翻译与 AI 响应解析、Release 说明解析、插件/主题界面词条扫描与本地应用、服务配置、4 页签设置页及构建产物一致性等。
+- 修改 `src/` 后必须重新 `npm run build` 更新 `main.js`。
 - 发版靠打 tag：`manifest.json` 改好版本、`CHANGELOG.md` 补好该版本段落，推一个同名 tag（如 `0.8.0`，不带 `v`）即可。工作流会重新构建、跑测试、确认提交的产物未被改动，再用该版本的 CHANGELOG 段落作为 Release 说明，上传 `main.js`、`manifest.json`、`styles.css`。
 - GitHub 给每个 Release 自动附带的 `Source code (zip)` 不是插件包，Obsidian 和 BRAT 只认上面三个文件；仓库必须是启用 Actions 的普通仓库，fork 默认不跑工作流。
 - 桌面验收在独立 QA 库完成，自动化测试不能替代真实界面检查。
@@ -204,7 +215,7 @@ npm test        # Node 内置测试运行器
 
 插件实现与本地整理：**Copyright (c) 2026 Frank998-dpf**，[MIT](LICENSE)。
 
-内置中文资料派生自 [miaoziguan/obsidian-chinese-plugin-market](https://github.com/miaoziguan/obsidian-chinese-plugin-market)（固定提交 `c14006e`，MIT，**Copyright (c) 2024 羽鳞君 (miaoziguan)**），并依据官方社区目录做了字段筛选、清理与部分改写；未复制任何上游插件运行时代码。完整声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，上游 MIT 许可全文同时内嵌在 `main.js` 中。
+内置中文资料派生自 [miaoziguan/obsidian-chinese-plugin-market](https://github.com/miaoziguan/obsidian-chinese-plugin-market)（固定提交 `c14006e`，MIT，**Copyright (c) 2024 羽鳞君 (miaoziguan)**），并依据官方社区目录做了字段筛选、清理与部分改写；界面汉化模块派生自 [Tangerine-Cat888/chinese-ui-translator](https://github.com/Tangerine-Cat888/chinese-ui-translator)（MIT，**Copyright (c) 2026 Tangerine.Cat**）。完整声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，上游 MIT 许可全文同时内嵌在 `main.js` 中。
 
 ## 反馈
 

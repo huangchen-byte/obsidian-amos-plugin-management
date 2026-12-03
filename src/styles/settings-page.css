@@ -1,0 +1,224 @@
+.pzn-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-4-2);
+  margin-block: var(--size-4-4);
+}
+
+.pzn-field input,
+.pzn-field textarea {
+  width: 100%;
+}
+
+.pzn-field textarea {
+  min-height: 110px;
+  resize: vertical;
+}
+
+.pzn-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--size-4-2);
+  margin-top: var(--size-4-5);
+}
+
+.pzn-error {
+  color: var(--text-error);
+  white-space: pre-wrap;
+}
+
+.pzn-source,
+.pzn-status {
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.pzn-setting-input {
+  width: min(320px, 100%);
+}
+
+.setting-group:has(> .setting-items > .pzn-settings-shell),
+.setting-items:has(> .pzn-settings-shell),
+.pzn-settings-shell {
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.pzn-settings-shell > .setting-item-info,
+.pzn-settings-shell > .setting-item-control {
+  display: none;
+}
+
+.pzn-settings {
+  width: 100%;
+  max-width: 720px;
+  font-size: var(--font-ui-small);
+  line-height: 1.55;
+}
+.pzn-settings [hidden] { display: none !important; }
+.pzn-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.pzn-header .pzn-title { margin: 0; padding: 0; border: 0; }
+.pzn-header .pzn-title .setting-item-name { font-size: 22px; font-weight: 600; letter-spacing: -.4px; }
+.pzn-overview { margin: 5px 0 24px; color: var(--text-muted); font-size: var(--font-ui-smaller); }
+.pzn-settings .pzn-text-button, .pzn-settings .pzn-mode-tab {
+  height: auto; border: 0; box-shadow: none; background: transparent;
+  color: var(--text-muted); font-size: var(--font-ui-small); cursor: pointer;
+}
+.pzn-settings .pzn-text-button { padding: 0; }
+.pzn-settings .pzn-text-button:hover { color: var(--text-normal); background: transparent; }
+.pzn-mode-tabs {
+  display: flex; gap: 4px; width: fit-content; max-width: 100%;
+  padding: 4px; border: 1px solid var(--background-modifier-border);
+  border-radius: 9px; background: var(--background-secondary);
+}
+.pzn-settings .pzn-mode-tab { padding: 7px 17px; border-radius: 6px; white-space: nowrap; }
+.pzn-settings .pzn-mode-tab:hover { color: var(--text-normal); background: var(--background-modifier-hover); }
+.pzn-settings .pzn-mode-tab[aria-selected="true"] {
+  color: var(--text-normal); background: var(--background-primary);
+  box-shadow: 0 1px 3px #0000000a; font-weight: 600;
+}
+.pzn-mode-panel { padding-top: 18px; }
+.pzn-muted, .pzn-mode-caption { color: var(--text-muted); font-size: var(--font-ui-smaller); }
+.pzn-mode-caption { margin: 0 0 16px; }
+.pzn-form { display: grid; gap: 12px; }
+.pzn-card {
+  padding: 18px 20px; border: 1px solid var(--background-modifier-border);
+  border-radius: 10px; background: var(--background-primary);
+}
+.pzn-settings .pzn-card .setting-item-heading {
+  padding: 0; margin: 0 0 15px; border: 0; background: transparent;
+}
+.pzn-settings .pzn-card .setting-item-heading .setting-item-name { font-size: 14px; font-weight: 600; }
+.pzn-settings .pzn-card .setting-item-heading .setting-item-control:empty { display: none; }
+.pzn-settings .pzn-step-heading { display: flex; align-items: center; gap: 10px; }
+.pzn-step-heading::before {
+  content: attr(data-step); display: grid; place-items: center; flex: 0 0 24px;
+  width: 24px; height: 24px; border-radius: 7px;
+  background: var(--background-secondary); color: var(--text-muted);
+  font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums;
+}
+.pzn-settings .pzn-step-heading .setting-item-info { flex: 1; margin: 0; padding: 0; }
+.pzn-card > .pzn-muted { margin: 0; }
+.pzn-form-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px 18px; }
+.pzn-settings .pzn-field { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; gap: 7px; margin: 0; }
+.pzn-field-wide { grid-column: 1 / -1; }
+.pzn-settings .pzn-field-name { grid-column: 1; grid-row: 1; font-size: var(--font-ui-smaller); color: var(--text-muted); }
+.pzn-settings .pzn-field > input, .pzn-settings .pzn-field > select { grid-column: 1; grid-row: 2; }
+.pzn-settings .pzn-field > .pzn-custom-model { grid-row: 3; }
+.pzn-settings input, .pzn-settings select {
+  width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box;
+  min-height: 34px; border: 1px solid var(--background-modifier-border);
+  border-radius: 6px; background-color: var(--background-secondary); box-shadow: none;
+  font-size: var(--font-ui-small);
+}
+.pzn-settings select.dropdown { padding: 5px 28px 5px 10px; text-align: left; text-align-last: left; }
+.pzn-settings .pzn-field > .pzn-key-link {
+  grid-column: 1; grid-row: 1; justify-self: end;
+  color: var(--text-muted); font-size: var(--font-ui-smaller); text-decoration: none;
+}
+.pzn-key-link:hover { color: var(--text-normal); text-decoration: underline; }
+.pzn-advanced { margin-top: 17px; padding-top: 12px; border-top: 1px solid var(--background-modifier-border); }
+.pzn-advanced summary { color: var(--text-muted); cursor: pointer; font-size: var(--font-ui-smaller); }
+.pzn-advanced .pzn-field { margin-top: 13px; }
+.pzn-small { margin: 8px 0 0; font-size: var(--font-ui-smaller); }
+
+/* 设置窗口页：两张卡片上下分开，别糊成一块 */
+.pzn-window-cards { display: grid; gap: 18px; }
+
+/* 设置窗口页：尺寸记忆的操作行 + 左栏宽度滑块 */
+.pzn-window-actions {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  margin-top: 15px; padding-top: 12px;
+  border-top: 1px solid var(--background-modifier-border);
+}
+.pzn-window-actions .pzn-muted { font-variant-numeric: tabular-nums; }
+.pzn-settings .pzn-window-actions .pzn-text-button { font-size: var(--font-ui-smaller); }
+.pzn-settings .pzn-field[data-disabled="true"] .pzn-field-name { opacity: .55; }
+.pzn-slider-row { display: flex; align-items: center; gap: 12px; }
+/* 主题把 range 的 appearance 设成 none，原生轨道就不画了：这里自己画
+   （轨道 4px + accent 色已填充段 + 14px 圆点手柄，填充比例由 --pzn-slider-fill 驱动） */
+.pzn-settings input.pzn-slider {
+  flex: 1 1 auto; min-width: 0; height: 18px; min-height: 18px; padding: 0;
+  border: 0; border-radius: 0; background: transparent; box-shadow: none;
+  -webkit-appearance: none; appearance: none; cursor: pointer;
+}
+.pzn-slider::-webkit-slider-runnable-track {
+  height: 4px; border-radius: 2px;
+  background: linear-gradient(to right,
+    var(--text-accent) var(--pzn-slider-fill, 0%),
+    var(--background-modifier-border) var(--pzn-slider-fill, 0%));
+}
+.pzn-slider::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  /* 不要写 margin-top：appearance:none 时 Chromium 已把拇指垂直居中在自定义轨道上，
+     再加负 margin 会把圆点顶到轨道上方（曾经踩过：-5px 就偏上半个圆） */
+  width: 14px; height: 14px; border: 0; border-radius: 50%;
+  background: var(--text-accent); box-shadow: 0 0 0 2px var(--background-primary);
+}
+.pzn-slider::-moz-range-track { height: 4px; border-radius: 2px; background: var(--background-modifier-border); }
+.pzn-slider::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--text-accent); }
+.pzn-slider::-moz-range-thumb {
+  width: 14px; height: 14px; border: 0; border-radius: 50%; background: var(--text-accent);
+}
+.pzn-settings input.pzn-slider:disabled { cursor: default; }
+.pzn-settings .pzn-field[data-disabled="true"] .pzn-slider { opacity: .5; }
+.pzn-slider-value {
+  flex: 0 0 auto; min-width: 46px; text-align: end;
+  color: var(--text-muted); font-size: var(--font-ui-smaller); font-variant-numeric: tabular-nums;
+}
+.pzn-settings .pzn-field[data-disabled="true"] .pzn-slider-value { opacity: .55; }
+.pzn-form-actions, .pzn-card-actions { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-top: 16px; }
+.pzn-connection-status { display: flex; align-items: center; gap: 7px; color: var(--text-muted); font-size: var(--font-ui-smaller); overflow-wrap: anywhere; }
+.pzn-connection-status::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--text-faint); flex-shrink: 0; }
+.pzn-connection-status[data-state="ready"]::before { background: var(--text-normal); }
+.pzn-action-buttons { display: flex; align-items: center; flex-shrink: 0; gap: 14px; }
+.pzn-settings .pzn-primary {
+  min-height: 32px; padding: 6px 13px; border: 0; border-radius: 6px;
+  color: var(--background-primary); background: var(--text-normal); box-shadow: none;
+  font-size: var(--font-ui-smaller); white-space: normal;
+}
+.pzn-settings .pzn-primary:hover { opacity: .88; }
+.pzn-settings .pzn-primary:disabled { opacity: .4; }
+.pzn-result-status { margin: 0; color: var(--text-muted); font-size: var(--font-ui-smaller); overflow-wrap: anywhere; }
+.pzn-card-actions .pzn-result-status { flex: 1; }
+.pzn-card-actions .pzn-primary { flex-shrink: 0; }
+.pzn-ai-step { margin-top: 12px; }
+.pzn-free-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+.pzn-free-card { display: flex; flex-direction: column; align-items: flex-start; }
+.pzn-settings .pzn-free-card .setting-item-heading { width: 100%; margin-bottom: 10px; }
+.pzn-free-card > .pzn-muted { margin-bottom: 18px; }
+.pzn-free-card .pzn-result-status { margin-top: auto; padding-top: 3px; }
+.pzn-free-card .pzn-primary { margin-top: 13px; }
+.pzn-quota { padding: 16px 20px; margin-bottom: 12px; border-radius: 10px; background: var(--background-secondary); }
+.pzn-quota-header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; font-size: var(--font-ui-smaller); }
+.pzn-quota-header > :last-child { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.pzn-quota-meter { display: block; appearance: none; width: 100%; height: 3px; margin: 12px 0 10px; border: 0; border-radius: 3px; overflow: hidden; }
+.pzn-quota-meter::-webkit-progress-bar { background: var(--background-modifier-border); }
+.pzn-quota-meter::-webkit-progress-value { background: var(--text-muted); }
+.pzn-quota small { font-size: 11px; }
+.pzn-task { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 15px; margin-top: 12px; border-radius: 8px; background: var(--background-secondary); color: var(--text-muted); font-size: var(--font-ui-smaller); }
+.pzn-footer { margin-top: 19px; padding-top: 0; border: 0; }
+.pzn-settings .pzn-footer button { font-size: var(--font-ui-smaller); color: var(--text-faint); }
+.pzn-help-paragraph { line-height: 1.7; }
+.pzn-settings button:focus-visible, .pzn-settings input:focus-visible, .pzn-settings select:focus-visible, .pzn-settings summary:focus-visible { outline: 1px solid var(--text-muted); outline-offset: 3px; }
+@media (max-width: 750px) {
+  .pzn-settings .pzn-card { padding: 16px; }
+  .pzn-form-fields, .pzn-free-grid { grid-template-columns: minmax(0, 1fr); }
+  .pzn-form-actions, .pzn-card-actions { align-items: flex-start; flex-wrap: wrap; }
+  .pzn-card-actions .pzn-result-status { flex-basis: 100%; }
+  .pzn-card-actions .pzn-primary { margin-inline-start: auto; }
+  .pzn-header { align-items: flex-start; }
+  .pzn-header > button { flex-shrink: 0; font-size: var(--font-ui-smaller); }
+  .pzn-overview { margin-bottom: 18px; }
+}
+@media (max-width: 450px) {
+  .pzn-settings .pzn-mode-tab { padding: 7px 10px; }
+}

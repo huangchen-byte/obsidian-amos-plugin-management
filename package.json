@@ -1,8 +1,9 @@
 {
   "name": "plugin-zh-notes",
   "version": "0.8.0",
-  "description": "Chinese aliases and explanations for installed Obsidian community plugins.",
+  "description": "Chinese aliases and explanations for installed Obsidian community plugins, plus on-demand plugin and theme UI translation.",
   "private": true,
+  "type": "module",
   "license": "MIT",
   "author": "huangchen-byte",
   "repository": {
@@ -10,8 +11,20 @@
     "url": "https://github.com/huangchen-byte/obsidian-amos-plugin-management.git"
   },
   "scripts": {
-    "build": "node scripts/build.cjs",
-    "test": "node --test tests.cjs"
+    "check": "tsc --noEmit",
+    "build": "node scripts/build.mjs",
+    "test": "vitest run --pool=forks"
+  },
+  "dependencies": {
+    "acorn": "^8.19.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "esbuild": "^0.28.2",
+    "jsdom": "^26.0.0",
+    "obsidian": "^1.8.7",
+    "typescript": "^5.8.0",
+    "vitest": "^5.1.0"
   },
   "engines": {
     "node": ">=22"

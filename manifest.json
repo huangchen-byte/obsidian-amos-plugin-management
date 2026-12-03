@@ -3,7 +3,7 @@
   "name": "Amos Extension Manager",
   "version": "0.8.0",
   "minAppVersion": "1.14.5",
-  "description": "Add Chinese aliases, explanations, and personal notes to installed community plugins, with offline references and optional online translation and AI analysis.",
+  "description": "Add Chinese aliases, explanations, and personal notes to installed community plugins, plus on-demand plugin and theme UI translation.",
   "author": "huangchen-byte",
   "isDesktopOnly": true,
   "authorUrl": "https://github.com/huangchen-byte"
