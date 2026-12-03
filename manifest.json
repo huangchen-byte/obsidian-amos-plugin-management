@@ -1,7 +1,7 @@
 {
   "id": "plugin-zh-notes",
   "name": "Amos Extension Manager",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "minAppVersion": "1.14.5",
   "description": "Add Chinese aliases, explanations, and personal notes to installed community plugins, plus on-demand plugin and theme UI translation.",
   "author": "huangchen-byte",

@@ -1,3 +1,11 @@
+# 0.9.0
+
+- Add on-demand UI translation for installed community plugins and active theme Style Settings (derived from `chinese-ui-translator`), storing offline dictionaries (`ui-translations.json`) and resumable progress files in the plugin directory without modifying plugin or theme source files.
+- Take over settings-window size memory and layout width controls (content width presets and left navigation width slider) in a dedicated `设置窗口` settings tab.
+- Show the active group name and plugin count in the installed-list stats row, and stack card update and install dates onto two lines for clearer alignment.
+- Refactor the plugin from a single `src/plugin.js` file into modular TypeScript domains under `src/`, split stylesheets into `src/styles/*.css` bundled deterministically by `scripts/build.mjs`, and migrate tests to Vitest (60 tests across 11 suites).
+- Fix multi-version release notes modal navigation layout (`.pzn-release-stage.has-nav` and `.pzn-actions`), modal form styling classes, duplicate `#pzn-settings-window-vars` style cleanup on popout windows and unload, card update badge DOM cleanup on unload, and sort dropdown truncation in narrow windows.
+
 # 0.8.0
 
 - Rename the plugin to Amos Extension Manager. The plugin ID stays `plugin-zh-notes`, so existing settings, notes, groups and API keys keep working.

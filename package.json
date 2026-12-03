@@ -1,6 +1,6 @@
 {
   "name": "plugin-zh-notes",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Chinese aliases and explanations for installed Obsidian community plugins, plus on-demand plugin and theme UI translation.",
   "private": true,
   "type": "module",
