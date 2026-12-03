@@ -10,6 +10,7 @@ import {
 } from "../services";
 import { element } from "../shared/dom";
 import type { InstalledManifestInfo } from "../shared/types";
+import { renderFingertipPanel } from "./fingertip-panel";
 import { refreshNotesPanel, renderNotesPanel, type NotesPanelRefs } from "./notes-panel";
 import { renderServicePanel } from "./service-panel";
 import {
@@ -33,6 +34,7 @@ interface SettingsRefs extends NotesPanelRefs {
   renderService?: () => void;
   renderUiTheme?: () => void;
   renderUiPlugins?: () => void;
+  renderFingertip?: () => void;
 }
 
 export class ChineseNotesSettings extends PluginSettingTab {
@@ -99,7 +101,7 @@ export class ChineseNotesSettings extends PluginSettingTab {
   }
 
   setMode(mode: SettingsMode): void {
-    if (!["service", "ui", "notes", "window"].includes(mode)) return;
+    if (!["service", "ui", "notes", "fingertip", "window"].includes(mode)) return;
     this.mode = mode;
     this.refreshUI();
   }
@@ -148,6 +150,7 @@ export class ChineseNotesSettings extends PluginSettingTab {
       ["service", "翻译服务"],
       ["ui", "界面汉化"],
       ["notes", "插件简介"],
+      ["fingertip", "划词翻译"],
       ["window", "设置窗口"],
     ];
 
@@ -178,7 +181,7 @@ export class ChineseNotesSettings extends PluginSettingTab {
       tabButtons[mode] = tab;
     }
 
-    root.append(tabs, panels.service, panels.ui, panels.notes, panels.window);
+    root.append(tabs, panels.service, panels.ui, panels.notes, panels.fingertip, panels.window);
 
     const ctx = this.panelContext();
     const serviceControls = renderServicePanel(panels.service, ctx, this);
@@ -193,6 +196,7 @@ export class ChineseNotesSettings extends PluginSettingTab {
       isServiceBusy: () => settingsTab.serviceBusy,
     });
     const notesRefs = renderNotesPanel(panels.notes, this.owner, (mode) => void this.runBatch(mode));
+    const fingertipControls = renderFingertipPanel(panels.fingertip, ctx);
     renderWindowPanel(panels.window, this.owner);
 
     const footer = element(doc, "footer", "pzn-footer");
@@ -212,6 +216,7 @@ export class ChineseNotesSettings extends PluginSettingTab {
       renderService: serviceControls.render,
       renderUiTheme: uiControls.renderTheme,
       renderUiPlugins: uiControls.renderPlugins,
+      renderFingertip: fingertipControls.render,
     };
 
     this.refreshUI();
@@ -247,12 +252,14 @@ export class ChineseNotesSettings extends PluginSettingTab {
       service: "翻译服务",
       ui: "界面汉化",
       notes: "插件简介",
+      fingertip: "划词翻译",
       window: "设置窗口",
     };
     const overviews: Record<SettingsMode, string> = {
       service: "统一配置 AI 与机器翻译服务。AI 服务同时用于界面汉化与插件简介生成，DeepL / DeepLX 仅用于界面汉化。",
       ui: "按需将英文插件界面和当前主题的 Style Settings 汉化为简体中文，词典保存在本机离线复用。",
       notes: this.notesSummary || "正在读取插件清单…",
+      fingertip: "按住 Ctrl 或直接划选文本调用有道词典查词，支持美英音标、考试标签与即时发音。",
       window: "记住窗口尺寸，调节内容区与左栏宽度；改动即时生效。",
     };
     r.heading.setName(titles[this.mode]);
@@ -268,6 +275,7 @@ export class ChineseNotesSettings extends PluginSettingTab {
     }
     r.renderUiTheme?.();
     r.renderUiPlugins?.();
+    r.renderFingertip?.();
   }
 
   async runBatch(mode: "translation" | "ai"): Promise<void> {

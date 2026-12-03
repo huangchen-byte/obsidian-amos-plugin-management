@@ -1158,3 +1158,221 @@
     margin-left: 0;
   }
 }
+
+/* ── 划词翻译悬浮窗（从 fingertip-translation 迁入，作用域严格限定在 .fingertip-translation-popover） ── */
+
+.fingertip-translation-popover {
+  position: fixed;
+  z-index: 10000;
+  background: var(--background-secondary);
+  border: 1px solid var(--border-color, var(--background-modifier-border));
+  border-radius: 8px;
+  padding: 8px 10px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
+  min-width: 0;
+  width: max-content;
+  max-width: 420px;
+  font-size: 13px;
+  line-height: 1.6;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  animation: fingertip-translation-fadein 0.15s ease-out;
+  touch-action: none;
+  user-select: none;
+}
+
+.fingertip-translation-popover.fingertip-translation-error {
+  border-color: var(--text-error);
+}
+
+.fingertip-translation-popover.popover-dragging {
+  cursor: grabbing;
+}
+
+@keyframes fingertip-translation-fadein {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.fingertip-translation-popover .popover-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: grab;
+}
+
+.fingertip-translation-popover .popover-header:active {
+  cursor: grabbing;
+}
+
+.fingertip-translation-popover .popover-original {
+  color: var(--text-normal);
+  font-weight: 600;
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+.fingertip-translation-popover button.fingertip-translation-tts {
+  background: none;
+  border: none;
+  outline: none;
+  box-shadow: none;
+  cursor: pointer;
+  padding: 0;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: color 0.15s ease;
+}
+
+.fingertip-translation-popover button.fingertip-translation-tts svg {
+  width: 18px;
+  height: 18px;
+}
+
+.fingertip-translation-popover button.fingertip-translation-tts:hover {
+  color: var(--text-normal);
+}
+
+.fingertip-translation-popover button.fingertip-translation-tts:active {
+  color: var(--text-accent);
+}
+
+.fingertip-translation-popover .popover-content {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  cursor: default;
+  max-width: 100%;
+}
+
+.fingertip-translation-popover .popover-translation {
+  color: var(--text-normal);
+  word-break: break-word;
+  line-height: 1.5;
+  max-width: 100%;
+}
+
+.fingertip-translation-popover .popover-translation .pos {
+  color: #5ba3c0;
+  font-style: normal;
+  font-weight: 500;
+}
+
+.fingertip-translation-popover.fingertip-translation-error .popover-original,
+.fingertip-translation-popover.fingertip-translation-error .popover-translation {
+  color: var(--text-error);
+}
+
+.fingertip-translation-popover .popover-phonetic {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.fingertip-translation-popover .phonetic-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.fingertip-translation-popover .phonetic-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.fingertip-translation-popover .phonetic-text {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.fingertip-translation-popover .phonetic-text::before {
+  content: "[";
+}
+
+.fingertip-translation-popover .phonetic-text::after {
+  content: "]";
+}
+
+.fingertip-translation-popover .phonetic-text.plain {
+  font-style: normal;
+}
+
+.fingertip-translation-popover .phonetic-text.plain::before,
+.fingertip-translation-popover .phonetic-text.plain::after {
+  content: none;
+}
+
+.fingertip-translation-popover .phonetic-accent {
+  font-size: 10px;
+  color: var(--text-faint);
+  font-style: normal;
+  margin-right: 2px;
+}
+
+.fingertip-translation-popover button.phonetic-tts {
+  color: var(--text-faint);
+}
+
+.fingertip-translation-popover button.phonetic-tts svg {
+  width: 14px;
+  height: 14px;
+}
+
+.fingertip-translation-popover .popover-categories {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 2px 0;
+}
+
+.fingertip-translation-popover .category-tag {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 10px;
+  background: var(--interactive-normal);
+  color: var(--text-muted);
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.fingertip-translation-popover .category-tag[data-level="中考"],
+.fingertip-translation-popover .category-tag[data-level="高考"] {
+  background: rgba(91, 163, 192, 0.15);
+  color: #5ba3c0;
+}
+
+.fingertip-translation-popover .category-tag[data-level="CET4"],
+.fingertip-translation-popover .category-tag[data-level="CET6"] {
+  background: rgba(150, 120, 200, 0.15);
+  color: #9678c8;
+}
+
+.fingertip-translation-popover .category-tag[data-level="TEM4"],
+.fingertip-translation-popover .category-tag[data-level="TEM8"] {
+  background: rgba(200, 150, 100, 0.15);
+  color: #c89664;
+}
+
+.fingertip-translation-popover .category-tag[data-level="IELTS"],
+.fingertip-translation-popover .category-tag[data-level="TOEFL"],
+.fingertip-translation-popover .category-tag[data-level="GRE"] {
+  background: rgba(220, 100, 100, 0.15);
+  color: #dc6464;
+}
+
+.fingertip-translation-popover .category-tag[data-level="考研"] {
+  background: rgba(80, 160, 100, 0.15);
+  color: #50a064;
+}

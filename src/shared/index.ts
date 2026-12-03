@@ -11,6 +11,7 @@ export { DataStore, parseData, type DataStoreHost } from "./storage";
 export {
   record,
   type CacheEntry,
+  type FingertipConfig,
   type GroupItem,
   type InstalledManifestInfo,
   type ManagementConfig,

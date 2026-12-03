@@ -13,7 +13,7 @@ beforeEach(() => {
 });
 
 describe("设置页外壳、命令与声明式清理", () => {
-  test("默认落地为「翻译服务」，4 个页签顺序正确，键盘导航与声明式清理正常", () => {
+  test("默认落地为「翻译服务」，5 个页签顺序正确，键盘导航与声明式清理正常", () => {
     const { app, plugin } = createTestHost();
     const tab = new ChineseNotesSettings(app as never, plugin);
     const root = document.createElement("div");
@@ -23,18 +23,18 @@ describe("设置页外壳、命令与声明式清理", () => {
       expect(tab.mode).toBe("service");
       expect(root.dataset.baIgnore).toBe("");
       const tabButtons = [...root.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
-      expect(tabButtons.map((b) => b.textContent)).toEqual(["翻译服务", "界面汉化", "插件简介", "设置窗口"]);
+      expect(tabButtons.map((b) => b.textContent)).toEqual(["翻译服务", "界面汉化", "插件简介", "划词翻译", "设置窗口"]);
       expect(tabButtons[0].getAttribute("aria-selected")).toBe("true");
       expect(root.querySelector<HTMLElement>("#pzn-panel-service")!.hidden).toBe(false);
       expect(root.querySelector<HTMLElement>("#pzn-panel-ui")!.hidden).toBe(true);
 
       tabButtons[0].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
       expect(tab.mode).toBe("window");
-      tabButtons[3].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+      tabButtons[4].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
       expect(tab.mode).toBe("service");
       tabButtons[0].dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
       expect(tab.mode).toBe("window");
-      tabButtons[3].dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
+      tabButtons[4].dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
       expect(tab.mode).toBe("service");
     } finally {
       root.remove();
@@ -86,7 +86,7 @@ describe("设置页外壳、命令与声明式清理", () => {
   });
 });
 
-describe("4 个设置页签各自独立的交互验证", () => {
+describe("5 个设置页签各自独立的交互验证", () => {
   test("翻译服务页签：草稿按服务商隔离、拉取模型、手动输入与保存测试", async () => {
     const { app, plugin, secrets } = createTestHost();
     plugin.data.settings = {
@@ -285,6 +285,72 @@ describe("4 个设置页签各自独立的交互验证", () => {
     } finally {
       root.remove();
       plugin.dispose();
+    }
+  });
+
+  test("划词翻译页签：总开关、触发与音标联动、导入提示与冲突横幅", async () => {
+    const { app, plugin } = createTestHost();
+    plugin.fingertip.importedLegacy = true;
+    const tab = new ChineseNotesSettings(app as never, plugin);
+    const root = document.createElement("div");
+    document.body.append(root);
+    try {
+      tab.renderPage(root);
+      tab.setMode("fingertip");
+      const panel = root.querySelector<HTMLElement>("#pzn-panel-fingertip")!;
+      expect(panel.textContent).toContain("已自动导入原 fingertip-translation 设置");
+
+      const findControl = <T extends HTMLElement>(name: string) => {
+        const item = [...panel.querySelectorAll(".setting-item")].find(
+          (el) => el.querySelector(".setting-item-name")?.textContent === name,
+        )!;
+        return item.querySelector<T>("input, select")!;
+      };
+
+      const masterToggle = findControl<HTMLInputElement>("启用划词翻译");
+      expect(masterToggle.checked).toBe(true);
+      masterToggle.checked = false;
+      masterToggle.dispatchEvent(new Event("change"));
+      await vi.waitFor(() => {
+        expect(plugin.data.fingertip.enabled).toBe(false);
+      });
+
+      const triggerSelect = findControl<HTMLSelectElement>("划词触发方式");
+      triggerSelect.value = "auto";
+      triggerSelect.dispatchEvent(new Event("change"));
+      await vi.waitFor(() => {
+        expect(plugin.data.fingertip.triggerMode).toBe("auto");
+      });
+
+      const showPhoneticToggle = findControl<HTMLInputElement>("显示音标");
+      const phoneticModeSelect = findControl<HTMLSelectElement>("音标显示模式");
+      expect(phoneticModeSelect.disabled).toBe(false);
+      showPhoneticToggle.checked = false;
+      showPhoneticToggle.dispatchEvent(new Event("change"));
+      await vi.waitFor(() => {
+        expect(plugin.data.fingertip.showPhonetic).toBe(false);
+        expect(findControl<HTMLSelectElement>("音标显示模式").disabled).toBe(true);
+      });
+    } finally {
+      root.remove();
+      plugin.dispose();
+    }
+
+    const conflictHost = createTestHost({ enabledPlugins: ["fingertip-translation"] });
+    conflictHost.plugin.loadData = async () => null;
+    await conflictHost.plugin.onload();
+    const root2 = document.createElement("div");
+    document.body.append(root2);
+    try {
+      conflictHost.plugin.settingsTab.renderPage(root2);
+      conflictHost.plugin.settingsTab.setMode("fingertip");
+      const panel2 = root2.querySelector<HTMLElement>("#pzn-panel-fingertip")!;
+      expect(panel2.querySelector(".ba-conflict-banner")?.textContent).toContain("fingertip-translation");
+      const masterToggle2 = panel2.querySelector<HTMLInputElement>(".ba-settings-status input[type='checkbox']")!;
+      expect(masterToggle2.disabled).toBe(true);
+    } finally {
+      root2.remove();
+      conflictHost.plugin.dispose();
     }
   });
 });

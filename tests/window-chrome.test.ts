@@ -120,4 +120,125 @@ describe("设置窗口配置归一化与 WindowChromeController", () => {
       controller.dispose();
     }
   });
+
+  test("打开独立设置窗口时重置为默认：关闭不被覆盖，重开生效，再次拖动关闭仍记忆新尺寸", () => {
+    resetNotices();
+    const { app, localStorageMap } = createTestHost();
+
+    class MockPopoutSetting {
+      popoutStorageKey: string | null = null;
+      popout: { win: { screenX: number; screenY: number; outerWidth: number; outerHeight: number; closed: boolean } } | null =
+        null;
+
+      getPopoutWindow() {
+        return this.popout && !this.popout.win.closed ? this.popout.win : null;
+      }
+
+      open() {
+        if (this.popout && !this.popout.win.closed) return;
+        const stored = this.popoutStorageKey
+          ? (app.loadLocalStorage(this.popoutStorageKey) as { x?: number; y?: number; width?: number; height?: number } | null)
+          : null;
+        this.popout = {
+          win: {
+            screenX: stored?.x ?? 0,
+            screenY: stored?.y ?? 0,
+            outerWidth: stored?.width ?? 900,
+            outerHeight: stored?.height ?? 700,
+            closed: false,
+          },
+        };
+      }
+
+      close() {
+        const popout = this.popout;
+        if (popout) {
+          const { win } = popout;
+          if (this.popoutStorageKey && !win.closed) {
+            app.saveLocalStorage(this.popoutStorageKey, {
+              x: win.screenX,
+              y: win.screenY,
+              width: win.outerWidth,
+              height: win.outerHeight,
+            });
+          }
+          win.closed = true;
+        }
+        this.popout = null;
+      }
+    }
+
+    const setting = new MockPopoutSetting();
+    const rawClose = setting.close.bind(setting);
+    (app as unknown as { setting: MockPopoutSetting }).setting = setting;
+
+    const controller = new WindowChromeController({
+      app: app as never,
+      getDocuments: () => [],
+    });
+
+    try {
+      controller.applySettingsWindowMemory();
+
+      // 场景 1：打开 popout（模拟历史尺寸 1470x865），在窗口打开时重置，关闭后重开
+      localStorageMap.set(SETTINGS_MEMORY_KEY, { x: 16, y: 246, width: 1470, height: 865 });
+      setting.open();
+      expect(setting.popout?.win.outerWidth).toBe(1470);
+      expect(setting.popout?.win.outerHeight).toBe(865);
+
+      controller.resetSettingsWindowMemory();
+      expect(localStorageMap.get(SETTINGS_MEMORY_KEY)).toEqual({ width: 1200, height: 850 });
+      expect(setting.popoutStorageKey).toBeNull();
+
+      setting.close();
+      expect(localStorageMap.get(SETTINGS_MEMORY_KEY)).toEqual({ width: 1200, height: 850 });
+      expect(setting.popoutStorageKey).toBe(SETTINGS_MEMORY_KEY);
+
+      setting.open();
+      expect(setting.popout?.win.outerWidth).toBe(1200);
+      expect(setting.popout?.win.outerHeight).toBe(850);
+
+      setting.popout!.win.outerWidth = 1360;
+      setting.popout!.win.outerHeight = 900;
+      setting.close();
+      expect(localStorageMap.get(SETTINGS_MEMORY_KEY)).toEqual({ x: 0, y: 0, width: 1360, height: 900 });
+
+      // 场景 2：通过初始化时预绑定的 rawClose（绕过 setting.close 包装）关闭
+      setting.open();
+      controller.resetSettingsWindowMemory();
+      rawClose();
+      expect(localStorageMap.get(SETTINGS_MEMORY_KEY)).toEqual({ width: 1200, height: 850 });
+      expect(setting.popoutStorageKey).toBeNull();
+
+      setting.open();
+      expect(setting.popoutStorageKey).toBe(SETTINGS_MEMORY_KEY);
+      expect(setting.popout?.win.outerWidth).toBe(1200);
+      expect(setting.popout?.win.outerHeight).toBe(850);
+
+      // 场景 3：重置后窗口仍未关闭期间再次调用 open()，不得提前恢复 popoutStorageKey
+      controller.resetSettingsWindowMemory();
+      setting.open();
+      expect(setting.popoutStorageKey).toBeNull();
+      setting.close();
+      expect(localStorageMap.get(SETTINGS_MEMORY_KEY)).toEqual({ width: 1200, height: 850 });
+      expect(setting.popoutStorageKey).toBe(SETTINGS_MEMORY_KEY);
+
+      // 场景 4：窗口未打开时重置，不清空 popoutStorageKey，下次打开拖动后正常保存
+      controller.resetSettingsWindowMemory();
+      expect(setting.popoutStorageKey).toBe(SETTINGS_MEMORY_KEY);
+      setting.open();
+      setting.popout!.win.outerWidth = 1280;
+      setting.popout!.win.outerHeight = 880;
+      setting.close();
+      expect(localStorageMap.get(SETTINGS_MEMORY_KEY)).toEqual({ x: 0, y: 0, width: 1280, height: 880 });
+
+      // 场景 5：dispose 恢复原型方法并清理 popoutStorageKey
+      controller.dispose();
+      expect(Object.prototype.hasOwnProperty.call(setting, "open")).toBe(false);
+      expect(Object.prototype.hasOwnProperty.call(setting, "close")).toBe(false);
+      expect(setting.popoutStorageKey).toBeNull();
+    } finally {
+      controller.dispose();
+    }
+  });
 });

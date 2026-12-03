@@ -1,5 +1,8 @@
+import type { FingertipConfig } from "../fingertip/types";
 import type { ServiceId, ServiceProfile } from "../services";
 import { isRecord } from "../ui-translator/validation";
+
+export type { FingertipConfig };
 
 export interface NoteEntry {
   alias: string;
@@ -52,6 +55,7 @@ export interface PluginData {
   window: WindowConfig;
   uiEnabled: boolean;
   uiTranslations?: Record<string, unknown>;
+  fingertip: FingertipConfig;
 }
 
 export interface InstalledManifestInfo {

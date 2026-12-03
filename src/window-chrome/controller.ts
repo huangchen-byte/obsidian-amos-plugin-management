@@ -18,12 +18,28 @@ export interface WindowChromeHost {
   getDocuments(): Iterable<Document>;
 }
 
+interface PopoutWindowRecord {
+  win?: { closed?: boolean };
+}
+
+interface SettingWindowInternals {
+  popoutStorageKey?: string | null;
+  popout?: PopoutWindowRecord | null;
+  open?: (...args: unknown[]) => unknown;
+  close?: (...args: unknown[]) => unknown;
+  getPopoutWindow?: () => { closed?: boolean } | null;
+  isInPopoutWindow?: () => boolean;
+}
+
 /**
  * Manages Obsidian settings popout window size memory and layout chrome classes/CSS vars.
  */
 export class WindowChromeController {
   config: WindowConfig;
   private chromeApplied: { signature: string; docs: Document[] } | null = null;
+  private pendingResetRestore = false;
+  private disposed = false;
+  private settingHooks: Array<() => void> = [];
 
   constructor(
     private host: WindowChromeHost,
@@ -98,10 +114,62 @@ export class WindowChromeController {
     this.chromeApplied = null;
   }
 
+  private getSettingInternals(): SettingWindowInternals | null {
+    return (this.host.app as unknown as { setting?: SettingWindowInternals }).setting ?? null;
+  }
+
+  private isSettingsPopoutOpen(setting: SettingWindowInternals): boolean {
+    if (typeof setting.getPopoutWindow === "function") return Boolean(setting.getPopoutWindow());
+    if (setting.popout) return !setting.popout.win?.closed;
+    if (typeof setting.isInPopoutWindow === "function") return Boolean(setting.isInPopoutWindow());
+    return false;
+  }
+
+  private restoreStorageKeyIfPending(setting: SettingWindowInternals): void {
+    if (!this.pendingResetRestore || this.disposed) return;
+    if (this.isSettingsPopoutOpen(setting)) return;
+    this.pendingResetRestore = false;
+    if (setting.popoutStorageKey === null || setting.popoutStorageKey === undefined) {
+      setting.popoutStorageKey = SETTINGS_MEMORY_KEY;
+    }
+  }
+
+  private installSettingHooks(setting: SettingWindowInternals): void {
+    if (this.settingHooks.length > 0) return;
+    // Wrapper preserves Obsidian's dynamic `this` while tracking reset state on controller.
+    // eslint-disable-next-line @typescript-eslint/no-this-alias -- Need controller reference inside host method wrapper.
+    const owner = this;
+    for (const name of ["open", "close"] as const) {
+      const original = setting[name];
+      if (typeof original !== "function") continue;
+      const hadOwn = Object.prototype.hasOwnProperty.call(setting, name);
+      const wrapped = function (this: unknown, ...args: unknown[]) {
+        if (name === "open") {
+          owner.restoreStorageKeyIfPending(setting);
+          return Reflect.apply(original, this, args);
+        }
+        try {
+          return Reflect.apply(original, this, args);
+        } finally {
+          owner.restoreStorageKeyIfPending(setting);
+        }
+      };
+      setting[name] = wrapped;
+      this.settingHooks.push(() => {
+        if (setting[name] === wrapped) {
+          if (hadOwn) setting[name] = original;
+          else delete setting[name];
+        }
+      });
+    }
+  }
+
   applySettingsWindowMemory(): void {
-    const setting = (this.host.app as unknown as { setting?: { popoutStorageKey?: string | null } }).setting;
+    this.disposed = false;
+    const setting = this.getSettingInternals();
     if (!setting) return;
-    setting.popoutStorageKey = SETTINGS_MEMORY_KEY;
+    this.installSettingHooks(setting);
+    if (!this.pendingResetRestore) setting.popoutStorageKey = SETTINGS_MEMORY_KEY;
     if (!this.host.app.loadLocalStorage(SETTINGS_MEMORY_KEY)) {
       this.host.app.saveLocalStorage(SETTINGS_MEMORY_KEY, {
         width: this.config.defaultWidth,
@@ -115,6 +183,12 @@ export class WindowChromeController {
       width: this.config.defaultWidth,
       height: this.config.defaultHeight,
     });
+    const setting = this.getSettingInternals();
+    if (setting && this.isSettingsPopoutOpen(setting) && setting.popoutStorageKey === SETTINGS_MEMORY_KEY) {
+      this.installSettingHooks(setting);
+      setting.popoutStorageKey = null;
+      this.pendingResetRestore = true;
+    }
     new Notice("设置窗口尺寸记忆已重置，重新打开设置窗口生效");
   }
 
@@ -136,7 +210,10 @@ export class WindowChromeController {
   }
 
   dispose(): void {
-    const setting = (this.host.app as unknown as { setting?: { popoutStorageKey?: string | null } }).setting;
+    this.disposed = true;
+    this.pendingResetRestore = false;
+    for (const restore of this.settingHooks.splice(0)) restore();
+    const setting = this.getSettingInternals();
     if (setting?.popoutStorageKey === SETTINGS_MEMORY_KEY) setting.popoutStorageKey = null;
     this.clear();
   }

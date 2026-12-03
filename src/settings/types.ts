@@ -1,10 +1,11 @@
 import type { App, Modal, Plugin } from "obsidian";
+import type { FingertipConfig, FingertipController } from "../fingertip";
 import type { ServiceId, ServiceProfile } from "../services";
 import { element } from "../shared/dom";
 import type { InstalledManifestInfo, PluginData, WindowConfig } from "../shared/types";
 import type { UiTranslatorController } from "../ui-translator/controller";
 
-export type SettingsMode = "service" | "ui" | "notes" | "window";
+export type SettingsMode = "service" | "ui" | "notes" | "fingertip" | "window";
 
 export interface SettingsTabHost extends Plugin {
   app: App;
@@ -13,6 +14,7 @@ export interface SettingsTabHost extends Plugin {
   activeRun: { cancelled: boolean; kind?: string; mode?: string; taskName?: string } | null;
   editors: Set<Modal>;
   uiTranslator: UiTranslatorController;
+  fingertip: FingertipController;
   installedManifests(): Promise<InstalledManifestInfo[]>;
   openPluginList(): void;
   cancelTask(): void;
@@ -27,6 +29,7 @@ export interface SettingsTabHost extends Plugin {
   rememberedWindowSize(): { width: number; height: number };
   resetSettingsWindowMemory(): void;
   setUiEnabled(enabled: boolean): Promise<void>;
+  saveFingertipConfig(patch: Partial<FingertipConfig>): Promise<void>;
 }
 
 export interface SectionHandle {

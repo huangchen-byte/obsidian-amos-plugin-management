@@ -11,6 +11,7 @@ const STYLE_FILES = [
   "src/styles/plugin-list.css",
   "src/styles/card-grid.css",
   "src/styles/ui-translator.css",
+  "src/styles/fingertip.css",
 ];
 
 const normalizeLf = (text) => text.replace(/\r\n/g, "\n");

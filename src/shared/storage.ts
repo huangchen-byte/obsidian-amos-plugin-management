@@ -1,3 +1,4 @@
+import { fingertipData } from "../fingertip/types";
 import { managementData } from "../management/model";
 import { validText } from "../notes/model";
 import { DEFAULT_SETTINGS, PROVIDERS, checkedSettings, type ServiceId } from "../services";
@@ -17,6 +18,7 @@ export function parseData(raw: unknown): PluginData {
     management: managementData(null),
     window: windowData(null),
     uiEnabled: true,
+    fingertip: fingertipData(null),
   };
   if (raw === null || raw === undefined) return empty;
   if (!record(raw) || ![1, 2].includes(raw.schemaVersion as number) || !record(raw.entries)) {
@@ -32,6 +34,7 @@ export function parseData(raw: unknown): PluginData {
   empty.management = managementData(raw.management);
   empty.window = windowData(raw.window);
   empty.uiEnabled = raw.uiEnabled !== false;
+  empty.fingertip = fingertipData(raw.fingertip);
   if (record(raw.uiTranslations)) empty.uiTranslations = raw.uiTranslations;
   if (raw.schemaVersion === 1) return empty;
   empty.settings = checkedSettings(raw.settings);

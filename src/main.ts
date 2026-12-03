@@ -1,4 +1,5 @@
 import { Notice, Plugin, type App, type Modal, type PluginManifest } from "obsidian";
+import { FingertipController, fingertipData, type FingertipConfig } from "./fingertip";
 import {
   GroupManager,
   PluginListEnhancer,
@@ -25,6 +26,7 @@ import { ChineseNotesSettings, type SettingsMode } from "./settings";
 import {
   DataStore,
   parseData,
+  record,
   type InstalledManifestInfo,
   type ManagementConfig,
   type NoteEntry,
@@ -44,6 +46,7 @@ export default class PluginChineseNotes extends Plugin implements TranslatorHost
   releaseNotes!: ReleaseNotesStore;
   settingsTab!: ChineseNotesSettings;
   uiTranslator!: UiTranslatorController;
+  fingertip!: FingertipController;
 
   constructor(app: App, manifest: PluginManifest) {
     super(app, manifest);
@@ -93,6 +96,14 @@ export default class PluginChineseNotes extends Plugin implements TranslatorHost
     }
     if (!this.releaseNotes) this.releaseNotes = new ReleaseNotesStore(this);
     if (!this.uiTranslator) this.uiTranslator = new UiTranslatorController(this);
+    if (!this.fingertip) {
+      this.fingertip = new FingertipController({
+        app: this.app,
+        isStopped: () => this.stopped,
+        getFingertipConfig: () => this.data.fingertip,
+        saveFingertipConfig: (patch) => this.saveFingertipConfig(patch),
+      });
+    }
     if (!this.notes) {
       this.notes = new NotesGenerator({
         app: this.app,
@@ -129,8 +140,11 @@ export default class PluginChineseNotes extends Plugin implements TranslatorHost
     this.ensureComponents();
     this.store.resetQueue();
 
+    let hasSavedFingertip = false;
     try {
-      this.data = parseData(await this.loadData());
+      const rawData = await this.loadData();
+      hasSavedFingertip = record(rawData) && record(rawData.fingertip);
+      this.data = parseData(rawData);
     } catch (error) {
       new Notice(`插件索引：${(error as Error).message}`, 10000);
       throw error;
@@ -138,6 +152,7 @@ export default class PluginChineseNotes extends Plugin implements TranslatorHost
 
     this.windowChrome.setConfig(this.data.window);
     await this.uiTranslator.initStorage();
+    await this.fingertip.initLegacyMigration(hasSavedFingertip);
 
     this.register(() => this.dispose());
     this.settingsTab = new ChineseNotesSettings(this.app, this);
@@ -170,8 +185,27 @@ export default class PluginChineseNotes extends Plugin implements TranslatorHost
           });
       },
     });
+    this.addCommand({
+      id: "toggle-fingertip-translation",
+      name: "开启／关闭划词翻译",
+      callback: () => {
+        if (this.fingertip.hasConflict()) {
+          new Notice(`请先停用旧版插件「${this.fingertip.conflictId}」并重载 Obsidian`);
+          return;
+        }
+        const next = !this.data.fingertip.enabled;
+        void this.saveFingertipConfig({ enabled: next })
+          .then(() => {
+            new Notice(next ? "划词翻译：已开启" : "划词翻译：已关闭");
+          })
+          .catch((e: unknown) => {
+            new Notice(e instanceof Error ? e.message : String(e));
+          });
+      },
+    });
 
     this.uiTranslator.start();
+    this.fingertip.start();
 
     this.app.workspace.onLayoutReady(() => {
       if (this.stopped) return;
@@ -249,6 +283,14 @@ export default class PluginChineseNotes extends Plugin implements TranslatorHost
   saveWindowConfig(patch: Partial<WindowConfig>): Promise<void> {
     const next = this.windowChrome.setConfig(patch);
     return this.commit((data) => ({ ...data, window: { ...next } }));
+  }
+
+  async saveFingertipConfig(patch: Partial<FingertipConfig>): Promise<void> {
+    await this.commit((data) => ({
+      ...data,
+      fingertip: fingertipData({ ...data.fingertip, ...patch }),
+    }));
+    this.fingertip?.syncEnabled();
   }
 
   commit(change: (data: PluginData) => PluginData): Promise<void> {
@@ -407,10 +449,12 @@ export default class PluginChineseNotes extends Plugin implements TranslatorHost
 
   watchDocument(doc: Document): void {
     this.listEnhancer.watchDocument(doc);
+    this.fingertip?.watchDocument(doc);
   }
 
   unwatchDocument(doc: Document): void {
     this.listEnhancer.unwatchDocument(doc);
+    this.fingertip?.unwatchDocument(doc);
   }
 
   refreshAll(): void {
@@ -421,6 +465,7 @@ export default class PluginChineseNotes extends Plugin implements TranslatorHost
     this.stopped = true;
     this.cancelTask();
     this.uiTranslator?.dispose();
+    this.fingertip?.dispose();
     for (const editor of [...this.editors]) editor.close();
     this.listEnhancer?.dispose();
     this.windowChrome?.dispose();

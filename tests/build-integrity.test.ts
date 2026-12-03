@@ -32,6 +32,7 @@ describe("构建产物、样式拼接与元数据一致性", () => {
       ".pzn-side-search",
       ".pzn-plugin-list",
       ".ba-settings-section",
+      ".fingertip-translation-popover",
     ]) {
       expect(cssText).toContain(selector);
     }
