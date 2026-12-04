@@ -3,7 +3,7 @@ import { classifyLookupText, hasCjk } from "./classifier";
 import { FingertipPopover } from "./popover";
 import { translateSelection } from "./router";
 import type { ActiveServiceContext } from "./sentence-engines";
-import { speakSmart, speakWithBrowser, stopAll } from "./tts";
+import { speakSmart, speakWithBrowser, stopAll, type TtsProgressEvent } from "./tts";
 import { extractLegacyFingertipPatch, type FingertipAccent, type FingertipConfig } from "./types";
 
 export const FINGERTIP_CONFLICT_PLUGIN_ID = "fingertip-translation";
@@ -137,11 +137,17 @@ export class FingertipController {
     }
   }
 
-  playTTS(word: string, accent?: FingertipAccent, targetWin?: Window): void {
+  playTTS(
+    word: string,
+    accent?: FingertipAccent,
+    targetWin?: Window,
+    onLoadingChange?: (loading: boolean) => void,
+    onProgress?: (event: TtsProgressEvent) => void,
+  ): void {
     const cfg = this.host.getFingertipConfig();
     const resolvedAccent = accent ?? cfg.accent;
     if (cfg.ttsService === "browser") {
-      speakWithBrowser(word, resolvedAccent, targetWin, cfg.ttsRate);
+      speakWithBrowser(word, resolvedAccent, targetWin, cfg.ttsRate, onProgress);
     } else {
       speakSmart(word, resolvedAccent, targetWin, {
         ttsService: cfg.ttsService,
@@ -149,6 +155,8 @@ export class FingertipController {
         bingVoiceEnGb: cfg.bingVoiceEnGb,
         bingVoiceZh: cfg.bingVoiceZh,
         ttsRate: cfg.ttsRate,
+        onLoadingChange,
+        onProgress,
       });
     }
   }
@@ -218,7 +226,10 @@ export class FingertipController {
       showCategory: false,
       x: anchorX,
       y: anchorY,
-      onPlayTTS: (word, accent) => this.playTTS(word, accent, targetWin),
+      onPlayTTS: (word, accent, onLoadingChange, onProgress) =>
+        onProgress
+          ? this.playTTS(word, accent, targetWin, onLoadingChange, onProgress)
+          : this.playTTS(word, accent, targetWin, onLoadingChange),
     });
 
     const result = await translateSelection(text, {
@@ -258,7 +269,10 @@ export class FingertipController {
       phonetics: result.phonetics,
       categories: result.categories,
       phoneticSource: result.phoneticSource,
-      onPlayTTS: (word, accent) => this.playTTS(word, accent, targetWin),
+      onPlayTTS: (word, accent, onLoadingChange, onProgress) =>
+        onProgress
+          ? this.playTTS(word, accent, targetWin, onLoadingChange, onProgress)
+          : this.playTTS(word, accent, targetWin, onLoadingChange),
     });
 
     if (cfg.autoPlayTTS && !result.error && result.mode === "word") {

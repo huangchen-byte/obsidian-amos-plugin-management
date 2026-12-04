@@ -13,7 +13,7 @@ beforeEach(() => {
 });
 
 describe("设置页外壳、命令与声明式清理", () => {
-  test("默认落地为「翻译服务」，5 个页签顺序正确，键盘导航与声明式清理正常", () => {
+  test("默认落地为「AI引擎配置」，5 个页签顺序正确，键盘导航与声明式清理正常", () => {
     const { app, plugin } = createTestHost();
     const tab = new ChineseNotesSettings(app as never, plugin);
     const root = document.createElement("div");
@@ -23,7 +23,7 @@ describe("设置页外壳、命令与声明式清理", () => {
       expect(tab.mode).toBe("service");
       expect(root.dataset.baIgnore).toBe("");
       const tabButtons = [...root.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
-      expect(tabButtons.map((b) => b.textContent)).toEqual(["翻译服务", "界面汉化", "插件简介", "划词翻译", "设置窗口"]);
+      expect(tabButtons.map((b) => b.textContent)).toEqual(["AI引擎配置", "插件界面汉化", "插件译注", "划词查译", "设置窗口布局"]);
       expect(tabButtons[0].getAttribute("aria-selected")).toBe("true");
       expect(root.querySelector<HTMLElement>("#pzn-panel-service")!.hidden).toBe(false);
       expect(root.querySelector<HTMLElement>("#pzn-panel-ui")!.hidden).toBe(true);

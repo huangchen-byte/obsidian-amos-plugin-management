@@ -156,6 +156,7 @@ function calculateBestPosition(viewport, popupSize, clickPos, offsetY = 10) {
 }
 function createSpeakerIcon(doc, size) {
   const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", "tts-icon-speaker");
   svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("width", String(size));
   svg.setAttribute("height", String(size));
@@ -163,6 +164,26 @@ function createSpeakerIcon(doc, size) {
   const path = doc.createElementNS("http://www.w3.org/2000/svg", "path");
   path.setAttribute("d", SPEAKER_ICON_PATH);
   svg.appendChild(path);
+  return svg;
+}
+function createSpinnerIcon(doc, size) {
+  const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", "tts-icon-spinner");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", String(size));
+  svg.setAttribute("height", String(size));
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2.4");
+  svg.setAttribute("stroke-linecap", "round");
+  const track = doc.createElementNS("http://www.w3.org/2000/svg", "circle");
+  track.setAttribute("cx", "12");
+  track.setAttribute("cy", "12");
+  track.setAttribute("r", "8.5");
+  track.setAttribute("stroke-opacity", "0.22");
+  const arc = doc.createElementNS("http://www.w3.org/2000/svg", "path");
+  arc.setAttribute("d", "M12 3.5a8.5 8.5 0 0 1 8.5 8.5");
+  svg.append(track, arc);
   return svg;
 }
 function createCopyIcon(doc) {
@@ -187,16 +208,106 @@ function createCopyIcon(doc) {
   svg.append(rect, path);
   return svg;
 }
+var TTS_TOKEN_RE = /([A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*|[\u3400-\u9fff\uf900-\ufaff]|\s+|[^\sA-Za-z0-9\u3400-\u9fff\uf900-\ufaff])/g;
+function appendHighlightTokens(doc, target, text, baseOffset, tokens) {
+  TTS_TOKEN_RE.lastIndex = 0;
+  let match;
+  while ((match = TTS_TOKEN_RE.exec(text)) !== null) {
+    const part = match[0];
+    if (/^\s+$/.test(part)) {
+      target.appendChild(doc.createTextNode(part));
+      continue;
+    }
+    const span = doc.createElement("span");
+    span.className = "tts-token";
+    span.textContent = part;
+    target.appendChild(span);
+    tokens.push({
+      el: span,
+      start: baseOffset + match.index,
+      end: baseOffset + match.index + part.length
+    });
+  }
+}
+function createTtsHighlighter(scrollContainer, tokens, onExpand) {
+  let lastActiveEl = null;
+  let playing = false;
+  const clearSpoken = () => {
+    for (const token2 of tokens) {
+      token2.el.classList.remove("is-tts-spoken");
+    }
+    lastActiveEl = null;
+  };
+  const reset2 = () => {
+    clearSpoken();
+    if (playing) {
+      playing = false;
+      scrollContainer.classList.remove("is-tts-playing");
+      scrollContainer.scrollTop = 0;
+    }
+  };
+  const scrollTokenIntoView = (el) => {
+    if (scrollContainer.scrollHeight <= scrollContainer.clientHeight + 2) return;
+    const containerRect = scrollContainer.getBoundingClientRect();
+    const tokenRect = el.getBoundingClientRect();
+    if (containerRect.height <= 0 || tokenRect.height <= 0) return;
+    if (tokenRect.top < containerRect.top + 2 || tokenRect.bottom > containerRect.bottom - 2) {
+      if (typeof el.scrollIntoView === "function") {
+        el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      } else {
+        scrollContainer.scrollTop = Math.max(0, el.offsetTop - scrollContainer.clientHeight / 2);
+      }
+    }
+  };
+  const applyProgress = (event) => {
+    if (!scrollContainer.isConnected) return;
+    if (event.phase === "end") {
+      reset2();
+      return;
+    }
+    if (!playing) {
+      playing = true;
+      scrollContainer.classList.add("is-tts-playing");
+      onExpand?.();
+    }
+    if (event.phase === "start") {
+      clearSpoken();
+      return;
+    }
+    let latestEl = null;
+    for (const token2 of tokens) {
+      const spoken = token2.start < event.charIndex;
+      token2.el.classList.toggle("is-tts-spoken", spoken);
+      if (spoken) {
+        latestEl = token2.el;
+      }
+    }
+    if (latestEl && latestEl !== lastActiveEl) {
+      lastActiveEl = latestEl;
+      scrollTokenIntoView(latestEl);
+    }
+  };
+  return { applyProgress, reset: reset2 };
+}
 function createTtsButton(doc, className, size, title, onClick) {
   const btn = doc.createElement("button");
   btn.type = "button";
   btn.className = className;
   btn.title = title;
   btn.setAttribute("aria-label", title);
-  btn.appendChild(createSpeakerIcon(doc, size));
+  btn.setAttribute("aria-busy", "false");
+  btn.append(createSpeakerIcon(doc, size), createSpinnerIcon(doc, size));
+  const setLoading = (loading) => {
+    if (!btn.isConnected) return;
+    btn.classList.toggle("is-loading", loading);
+    btn.setAttribute("aria-busy", loading ? "true" : "false");
+    const label = loading ? "\u6B63\u5728\u52A0\u8F7D\u53D1\u97F3\u2026" : title;
+    btn.title = label;
+    btn.setAttribute("aria-label", label);
+  };
   btn.addEventListener("click", (e) => {
     e.stopPropagation();
-    onClick();
+    onClick(setLoading);
   });
   return btn;
 }
@@ -255,14 +366,29 @@ var FingertipPopover = class {
         if (text) phoneticEntries.push({ accent: options.accent, text });
       }
     }
+    const ensureWithinViewport = () => {
+      if (this.popover !== popover || !popover.isConnected) return;
+      const rect = popover.getBoundingClientRect();
+      if (rect.height <= 0 || win.innerHeight <= 0) return;
+      if (rect.bottom > win.innerHeight - 10) {
+        const nextTop = Math.max(10, win.innerHeight - rect.height - 10);
+        popover.style.top = `${nextTop}px`;
+      }
+    };
+    let originalHighlighter = null;
     const headerDiv = doc.createElement("div");
     headerDiv.className = "popover-header";
     if (options.originalText) {
       const originalDiv = doc.createElement("div");
       originalDiv.className = isSentence ? "popover-original popover-original-clamped" : "popover-original";
-      originalDiv.textContent = options.originalText;
       if (isSentence) {
+        const tokens = [];
+        appendHighlightTokens(doc, originalDiv, options.originalText, 0, tokens);
+        originalHighlighter = createTtsHighlighter(originalDiv, tokens, ensureWithinViewport);
+        this.cleanups.push(() => originalHighlighter?.reset());
         originalDiv.title = options.originalText;
+      } else {
+        originalDiv.textContent = options.originalText;
       }
       headerDiv.appendChild(originalDiv);
     }
@@ -273,7 +399,12 @@ var FingertipPopover = class {
           "fingertip-translation-tts",
           16,
           "\u70B9\u51FB\u53D1\u97F3",
-          () => options.onPlayTTS(options.originalText, options.accent)
+          (setLoading) => options.onPlayTTS(
+            options.originalText,
+            options.accent,
+            setLoading,
+            originalHighlighter?.applyProgress
+          )
         )
       );
     }
@@ -293,7 +424,7 @@ var FingertipPopover = class {
             entry.text,
             entry.accent,
             options.phoneticSource,
-            () => options.onPlayTTS(options.originalText, entry.accent)
+            (setLoading) => options.onPlayTTS(options.originalText, entry.accent, setLoading)
           );
         }
         phoneticDiv.appendChild(lineDiv);
@@ -307,7 +438,7 @@ var FingertipPopover = class {
           entry.text,
           entry.accent,
           options.phoneticSource,
-          () => options.onPlayTTS(options.originalText, entry.accent)
+          (setLoading) => options.onPlayTTS(options.originalText, entry.accent, setLoading)
         );
       }
       popover.appendChild(phoneticDiv);
@@ -324,6 +455,7 @@ var FingertipPopover = class {
       }
       popover.appendChild(categoryDiv);
     }
+    let translationHighlighter = null;
     const contentDiv = doc.createElement("div");
     contentDiv.className = "popover-content";
     if (isLoading) {
@@ -351,13 +483,30 @@ var FingertipPopover = class {
         contentDiv.appendChild(transDiv);
       }
     } else if (isSentence) {
-      for (const line of options.text.split(/\r?\n/)) {
-        const trimmed = line.trim();
-        if (!trimmed) continue;
+      const highlightTranslation = options.direction === "zh2en" && !options.hasError;
+      const transTokens = [];
+      const lineRe = /[^\r\n]+/g;
+      let lineMatch;
+      while ((lineMatch = lineRe.exec(options.text)) !== null) {
+        const rawLine = lineMatch[0];
+        let lStart = 0;
+        let lEnd = rawLine.length;
+        while (lStart < lEnd && /\s/.test(rawLine[lStart])) lStart++;
+        while (lEnd > lStart && /\s/.test(rawLine[lEnd - 1])) lEnd--;
+        if (lStart >= lEnd) continue;
+        const trimmed = rawLine.slice(lStart, lEnd);
         const transDiv = doc.createElement("div");
         transDiv.className = "popover-translation";
-        transDiv.textContent = trimmed;
+        if (highlightTranslation) {
+          appendHighlightTokens(doc, transDiv, trimmed, lineMatch.index + lStart, transTokens);
+        } else {
+          transDiv.textContent = trimmed;
+        }
         contentDiv.appendChild(transDiv);
+      }
+      if (highlightTranslation && transTokens.length > 0) {
+        translationHighlighter = createTtsHighlighter(contentDiv, transTokens);
+        this.cleanups.push(() => translationHighlighter?.reset());
       }
     } else {
       for (const trans of options.text.split(/\s{2,}/)) {
@@ -418,7 +567,12 @@ var FingertipPopover = class {
             "fingertip-translation-tts popover-translation-tts",
             14,
             "\u70B9\u51FB\u6717\u8BFB\u82F1\u6587\u8BD1\u6587",
-            () => options.onPlayTTS(options.text, options.accent)
+            (setLoading) => options.onPlayTTS(
+              options.text,
+              options.accent,
+              setLoading,
+              translationHighlighter?.applyProgress
+            )
           )
         );
       }
@@ -502,6 +656,7 @@ var FingertipPopover = class {
       const target = e.target;
       if (target?.closest("button")) return;
       if (popover.classList.contains("fingertip-mode-sentence") && target?.closest(".popover-content")) return;
+      if (target?.closest(".popover-original.is-tts-playing")) return;
       isDragging = true;
       startX = e.clientX;
       startY = e.clientY;
@@ -1890,6 +2045,82 @@ var currentAudio = null;
 var currentObjectUrl = null;
 var lastSpeechWin;
 var playbackSeq = 0;
+var activeLoadingDone = null;
+var activeProgressDone = null;
+var activeTickerStop = null;
+function clearLoadingState() {
+  const done = activeLoadingDone;
+  activeLoadingDone = null;
+  done?.();
+}
+function clearProgressState() {
+  const stopTicker = activeTickerStop;
+  activeTickerStop = null;
+  stopTicker?.();
+  const done = activeProgressDone;
+  activeProgressDone = null;
+  done?.();
+}
+function beginProgressState(onProgress) {
+  clearProgressState();
+  if (!onProgress) {
+    return {
+      emitStart: () => {
+      },
+      emitProgress: () => {
+      },
+      finish: () => {
+      }
+    };
+  }
+  let active = true;
+  let started = false;
+  const finish = () => {
+    if (!active) return;
+    active = false;
+    if (activeProgressDone === finish) {
+      activeProgressDone = null;
+    }
+    const stopTicker = activeTickerStop;
+    activeTickerStop = null;
+    stopTicker?.();
+    onProgress({ phase: "end", charIndex: 0 });
+  };
+  activeProgressDone = finish;
+  return {
+    emitStart: () => {
+      if (!active || started) return;
+      started = true;
+      onProgress({ phase: "start", charIndex: 0 });
+    },
+    emitProgress: (charIndex) => {
+      if (!active) return;
+      if (!started) {
+        started = true;
+        onProgress({ phase: "start", charIndex: 0 });
+      }
+      onProgress({ phase: "progress", charIndex });
+    },
+    finish
+  };
+}
+function beginLoadingState(onLoadingChange) {
+  clearLoadingState();
+  if (!onLoadingChange) return () => {
+  };
+  let active = true;
+  const finish = () => {
+    if (!active) return;
+    active = false;
+    if (activeLoadingDone === finish) {
+      activeLoadingDone = null;
+    }
+    onLoadingChange(false);
+  };
+  activeLoadingDone = finish;
+  onLoadingChange(true);
+  return finish;
+}
 function resolveWin(targetWin) {
   if (targetWin) return targetWin;
   return typeof window !== "undefined" ? window : void 0;
@@ -1921,56 +2152,159 @@ function rateToMultiplier(rate) {
       return 1;
   }
 }
-function splitTextForBingTts(text, maxChars = BING_TTS_MAX_CHARS) {
-  const trimmed = text.trim();
-  if (!trimmed) return [];
-  if (trimmed.length <= maxChars) return [trimmed];
+function splitTextForBingTtsWithOffsets(text, maxChars = BING_TTS_MAX_CHARS) {
+  const leadMatch = text.match(/^\s*/);
+  const trailMatch = text.match(/\s*$/);
+  const trimStart = leadMatch ? leadMatch[0].length : 0;
+  const trimEnd = text.length - (trailMatch ? trailMatch[0].length : 0);
+  if (trimStart >= trimEnd) return [];
+  const trimmed = text.slice(trimStart, trimEnd);
+  if (trimmed.length <= maxChars) {
+    return [{ text: trimmed, start: trimStart, end: trimEnd }];
+  }
   const chunks2 = [];
-  const pushHard = (segment) => {
-    let rest = segment.trim();
-    while (rest.length > maxChars) {
-      let cut = rest.lastIndexOf(" ", maxChars);
+  const pushHard = (segment, baseOffset) => {
+    let localStart = 0;
+    let localEnd = segment.length;
+    while (localStart < localEnd && /\s/.test(segment[localStart])) localStart++;
+    while (localEnd > localStart && /\s/.test(segment[localEnd - 1])) localEnd--;
+    while (localEnd - localStart > maxChars) {
+      const slice = segment.slice(localStart, localEnd);
+      let cut = slice.lastIndexOf(" ", maxChars);
       if (cut < Math.floor(maxChars * 0.5)) {
         cut = maxChars;
       }
-      const part = rest.slice(0, cut).trim();
-      if (part) chunks2.push(part);
-      rest = rest.slice(cut).trim();
+      let partEnd = localStart + cut;
+      while (partEnd > localStart && /\s/.test(segment[partEnd - 1])) partEnd--;
+      if (partEnd > localStart) {
+        chunks2.push({
+          text: segment.slice(localStart, partEnd),
+          start: baseOffset + localStart,
+          end: baseOffset + partEnd
+        });
+      }
+      localStart = localStart + cut;
+      while (localStart < localEnd && /\s/.test(segment[localStart])) localStart++;
     }
-    if (rest) chunks2.push(rest);
+    if (localEnd > localStart) {
+      chunks2.push({
+        text: segment.slice(localStart, localEnd),
+        start: baseOffset + localStart,
+        end: baseOffset + localEnd
+      });
+    }
   };
-  for (const rawLine of trimmed.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line) continue;
+  const lineRe = /[^\r\n]+/g;
+  let lineMatch;
+  while ((lineMatch = lineRe.exec(text)) !== null) {
+    const rawLine = lineMatch[0];
+    const rawLineStart = lineMatch.index;
+    let lStart = 0;
+    let lEnd = rawLine.length;
+    while (lStart < lEnd && /\s/.test(rawLine[lStart])) lStart++;
+    while (lEnd > lStart && /\s/.test(rawLine[lEnd - 1])) lEnd--;
+    if (lStart >= lEnd) continue;
+    const line = rawLine.slice(lStart, lEnd);
+    const lineAbsStart = rawLineStart + lStart;
     if (line.length <= maxChars) {
-      chunks2.push(line);
+      chunks2.push({ text: line, start: lineAbsStart, end: rawLineStart + lEnd });
       continue;
     }
-    const pieces = line.match(/[^.!?。！？;；,，:：]+[.!?。！？;；,，:：]?/g) ?? [line];
-    let current2 = "";
-    for (const rawPiece of pieces) {
-      const piece = rawPiece.trim();
-      if (!piece) continue;
-      if (piece.length > maxChars) {
-        if (current2) {
-          chunks2.push(current2);
-          current2 = "";
-        }
-        pushHard(piece);
-        continue;
-      }
-      const sep = current2 && /[A-Za-z0-9]$/.test(current2) && /^[A-Za-z0-9]/.test(piece) ? " " : "";
-      const candidate = current2 ? `${current2}${sep}${piece}` : piece;
-      if (candidate.length <= maxChars) {
-        current2 = candidate;
-      } else {
-        chunks2.push(current2);
-        current2 = piece;
+    const pieceRe = /[^.!?。！？;；,，:：]+[.!?。！？;；,，:：]?/g;
+    const rawPieces = [];
+    let pm;
+    while ((pm = pieceRe.exec(line)) !== null) {
+      const rp = pm[0];
+      let pStart = 0;
+      let pEnd = rp.length;
+      while (pStart < pEnd && /\s/.test(rp[pStart])) pStart++;
+      while (pEnd > pStart && /\s/.test(rp[pEnd - 1])) pEnd--;
+      if (pEnd > pStart) {
+        rawPieces.push({
+          text: rp.slice(pStart, pEnd),
+          start: lineAbsStart + pm.index + pStart,
+          end: lineAbsStart + pm.index + pEnd
+        });
       }
     }
-    if (current2) chunks2.push(current2);
+    if (rawPieces.length === 0) {
+      rawPieces.push({ text: line, start: lineAbsStart, end: rawLineStart + lEnd });
+    }
+    let current2 = "";
+    let currentStart = 0;
+    let currentEnd = 0;
+    for (const piece of rawPieces) {
+      if (piece.text.length > maxChars) {
+        if (current2) {
+          chunks2.push({ text: current2, start: currentStart, end: currentEnd });
+          current2 = "";
+        }
+        pushHard(piece.text, piece.start);
+        continue;
+      }
+      const sep = current2 && /[A-Za-z0-9]$/.test(current2) && /^[A-Za-z0-9]/.test(piece.text) ? " " : "";
+      const candidate = current2 ? `${current2}${sep}${piece.text}` : piece.text;
+      if (candidate.length <= maxChars) {
+        if (!current2) {
+          currentStart = piece.start;
+        }
+        current2 = candidate;
+        currentEnd = piece.end;
+      } else {
+        chunks2.push({ text: current2, start: currentStart, end: currentEnd });
+        current2 = piece.text;
+        currentStart = piece.start;
+        currentEnd = piece.end;
+      }
+    }
+    if (current2) {
+      chunks2.push({ text: current2, start: currentStart, end: currentEnd });
+    }
   }
   return chunks2;
+}
+function getCharSpeakWeight(ch) {
+  if (/\s/.test(ch)) return 0.15;
+  if (/[.!?。！？]/.test(ch)) return 3.2;
+  if (/[,;:，；、：]/.test(ch)) return 2;
+  if (/[0-9]/.test(ch)) return 1.8;
+  if (/[\u3400-\u9fff\uf900-\ufaff]/.test(ch)) return 2.2;
+  if (/[A-Za-z]/.test(ch)) return 1;
+  return 0.4;
+}
+function estimateCharIndexInChunk(chunkText, ratio) {
+  if (!chunkText || ratio <= 0) return 0;
+  if (ratio >= 1) return chunkText.length;
+  let totalWeight = 0;
+  const weights = new Array(chunkText.length);
+  for (let i2 = 0; i2 < chunkText.length; i2++) {
+    const w = getCharSpeakWeight(chunkText[i2]);
+    weights[i2] = w;
+    totalWeight += w;
+  }
+  if (totalWeight <= 0) return chunkText.length;
+  const target = ratio * totalWeight;
+  let cum = 0;
+  let idx = chunkText.length;
+  for (let i2 = 0; i2 < chunkText.length; i2++) {
+    cum += weights[i2];
+    if (cum >= target) {
+      idx = i2 + 1;
+      break;
+    }
+  }
+  if (idx < chunkText.length && /[A-Za-z0-9]/.test(chunkText[idx - 1])) {
+    while (idx < chunkText.length && /[A-Za-z0-9]/.test(chunkText[idx])) {
+      idx++;
+    }
+    if (idx + 1 < chunkText.length && /['’-]/.test(chunkText[idx]) && /[A-Za-z0-9]/.test(chunkText[idx + 1])) {
+      idx++;
+      while (idx < chunkText.length && /[A-Za-z0-9]/.test(chunkText[idx])) {
+        idx++;
+      }
+    }
+  }
+  return Math.min(chunkText.length, idx);
 }
 function resolveBingVoice(text, accent = "us", options) {
   if (hasCjk(text)) {
@@ -2031,7 +2365,7 @@ function getYoudaoAudioUrl(word, accent = "us") {
   const typeCode = accent === "us" ? 0 : 1;
   return `https://dict.youdao.com/dictvoice?type=${typeCode}&audio=${encodeURIComponent(word)}`;
 }
-function speakWithBrowser(text, accent = "us", targetWin, rate) {
+function speakWithBrowser(text, accent = "us", targetWin, rate, onProgress) {
   stopSpeech(targetWin);
   stopAudio();
   const win = resolveWin(targetWin);
@@ -2041,13 +2375,24 @@ function speakWithBrowser(text, accent = "us", targetWin, rate) {
     return;
   }
   lastSpeechWin = win;
+  const progress = beginProgressState(onProgress);
   const utterance = new Utterance(text);
   utterance.lang = hasCjk(text) ? "zh-CN" : accent === "uk" ? "en-GB" : "en-US";
   utterance.rate = rate ? rateToMultiplier(rate) : 0.9;
   utterance.pitch = 1;
+  if (onProgress) {
+    utterance.onstart = () => progress.emitStart();
+    utterance.onboundary = (event) => {
+      const charIndex = typeof event.charIndex === "number" ? event.charIndex : 0;
+      const charLength = typeof event.charLength === "number" && event.charLength > 0 ? event.charLength : 1;
+      progress.emitProgress(Math.min(text.length, charIndex + charLength));
+    };
+    utterance.onend = () => progress.finish();
+    utterance.onerror = () => progress.finish();
+  }
   synthesis.speak(utterance);
 }
-function playAudioSource(AudioCtor, src, seq) {
+function playAudioSource(AudioCtor, src, seq, onStarted, win, onAudioProgress) {
   return new Promise((resolve, reject) => {
     if (seq !== playbackSeq) {
       resolve();
@@ -2057,9 +2402,55 @@ function playAudioSource(AudioCtor, src, seq) {
     audio.src = src;
     currentAudio = audio;
     let settled = false;
+    let tickerStarted = false;
+    let rafId = null;
+    let intervalId = null;
+    const stopTicker = () => {
+      if (rafId !== null) {
+        win?.cancelAnimationFrame?.(rafId);
+        rafId = null;
+      }
+      if (intervalId !== null) {
+        clearInterval(intervalId);
+        intervalId = null;
+      }
+      if (activeTickerStop === stopTicker) {
+        activeTickerStop = null;
+      }
+    };
+    const tick = () => {
+      if (settled || seq !== playbackSeq || currentAudio !== audio) {
+        stopTicker();
+        return;
+      }
+      const duration = audio.duration;
+      if (Number.isFinite(duration) && duration > 0) {
+        const ratio = Math.min(1, Math.max(0, audio.currentTime / duration));
+        onAudioProgress?.(ratio);
+      }
+      if (typeof win?.requestAnimationFrame === "function") {
+        rafId = win.requestAnimationFrame(tick);
+      }
+    };
+    const startTicker = () => {
+      if (tickerStarted || !onAudioProgress || settled || seq !== playbackSeq) return;
+      tickerStarted = true;
+      activeTickerStop = stopTicker;
+      if (typeof win?.requestAnimationFrame === "function") {
+        rafId = win.requestAnimationFrame(tick);
+      } else {
+        intervalId = setInterval(tick, 50);
+      }
+    };
+    const handleStarted = () => {
+      onStarted?.();
+      startTicker();
+    };
     const finish = (err) => {
       if (settled) return;
       settled = true;
+      stopTicker();
+      audio.onplaying = null;
       audio.onended = null;
       audio.onerror = null;
       if (currentAudio === audio) {
@@ -2068,10 +2459,11 @@ function playAudioSource(AudioCtor, src, seq) {
       if (err) reject(err);
       else resolve();
     };
+    audio.onplaying = handleStarted;
     audio.onended = () => finish();
     audio.onerror = () => finish(new Error("Audio playback error"));
     try {
-      Promise.resolve(audio.play()).catch(finish);
+      Promise.resolve(audio.play()).then(handleStarted, finish);
     } catch (err) {
       finish(err);
     }
@@ -2086,47 +2478,80 @@ async function speakWithBingNeural(text, accent = "us", targetWin, options) {
   const BlobCtor = win?.Blob ?? (typeof Blob !== "undefined" ? Blob : void 0);
   const urlApi = win?.URL ?? (typeof URL !== "undefined" ? URL : void 0);
   if (!AudioCtor || !BlobCtor || typeof urlApi?.createObjectURL !== "function") {
-    speakWithBrowser(text, accent, targetWin, options?.ttsRate);
+    speakWithBrowser(text, accent, targetWin, options?.ttsRate, options?.onProgress);
     return false;
   }
-  const chunks2 = splitTextForBingTts(text);
+  const chunks2 = splitTextForBingTtsWithOffsets(text);
   if (chunks2.length === 0) return false;
   const { lang, voice } = resolveBingVoice(text, accent, options);
   const rate = options?.ttsRate ?? FINGERTIP_DEFAULTS.ttsRate;
-  for (let i2 = 0; i2 < chunks2.length; i2++) {
-    if (seq !== playbackSeq) return false;
-    try {
-      const buffer = await fetchBingTtsAudio(chunks2[i2], { lang, voice, rate });
+  const finishLoading = beginLoadingState(options?.onLoadingChange);
+  const progress = beginProgressState(options?.onProgress);
+  let fellBackToBrowser = false;
+  try {
+    for (let i2 = 0; i2 < chunks2.length; i2++) {
       if (seq !== playbackSeq) return false;
-      const blob = new BlobCtor([buffer], { type: "audio/mpeg" });
-      const objectUrl = urlApi.createObjectURL(blob);
-      currentObjectUrl = objectUrl;
+      const chunk = chunks2[i2];
       try {
-        await playAudioSource(AudioCtor, objectUrl, seq);
-      } finally {
-        if (currentObjectUrl === objectUrl) {
-          revokeCurrentUrl(targetWin);
-        } else {
-          try {
-            urlApi.revokeObjectURL?.(objectUrl);
-          } catch {
+        const buffer = await fetchBingTtsAudio(chunk.text, { lang, voice, rate });
+        if (seq !== playbackSeq) return false;
+        const blob = new BlobCtor([buffer], { type: "audio/mpeg" });
+        const objectUrl = urlApi.createObjectURL(blob);
+        currentObjectUrl = objectUrl;
+        try {
+          await playAudioSource(
+            AudioCtor,
+            objectUrl,
+            seq,
+            () => {
+              finishLoading();
+              progress.emitStart();
+              if (i2 === 0) {
+                progress.emitProgress(chunk.start);
+              }
+            },
+            win,
+            options?.onProgress ? (ratio) => {
+              const localIdx = estimateCharIndexInChunk(chunk.text, ratio);
+              progress.emitProgress(Math.min(chunk.end, chunk.start + localIdx));
+            } : void 0
+          );
+          if (seq === playbackSeq) {
+            progress.emitProgress(chunk.end);
+          }
+        } finally {
+          if (currentObjectUrl === objectUrl) {
+            revokeCurrentUrl(targetWin);
+          } else {
+            try {
+              urlApi.revokeObjectURL?.(objectUrl);
+            } catch {
+            }
           }
         }
+      } catch {
+        finishLoading();
+        if (seq !== playbackSeq) return false;
+        if (i2 === 0) {
+          progress.finish();
+          fellBackToBrowser = true;
+          speakWithBrowser(text, accent, targetWin, options?.ttsRate, options?.onProgress);
+        }
+        return false;
       }
-    } catch {
-      if (seq !== playbackSeq) return false;
-      if (i2 === 0) {
-        speakWithBrowser(text, accent, targetWin, options?.ttsRate);
-      }
-      return false;
+    }
+    return seq === playbackSeq;
+  } finally {
+    finishLoading();
+    if (!fellBackToBrowser) {
+      progress.finish();
     }
   }
-  return seq === playbackSeq;
 }
 function speakSmart(word, accent = "us", targetWin, options) {
   const service = options?.ttsService ?? "youdao";
   if (service === "browser") {
-    speakWithBrowser(word, accent, targetWin, options?.ttsRate);
+    speakWithBrowser(word, accent, targetWin, options?.ttsRate, options?.onProgress);
     return;
   }
   if (service === "bing") {
@@ -2136,7 +2561,7 @@ function speakSmart(word, accent = "us", targetWin, options) {
   const trimmed = word.trim();
   const useYoudaoWord = !hasCjk(trimmed) && classifyLookupText(trimmed) === "word" && trimmed.length <= 36;
   if (!useYoudaoWord) {
-    void speakWithBingNeural(trimmed, accent, targetWin, options);
+    void speakWithBingNeural(word, accent, targetWin, options);
     return;
   }
   stopAudio();
@@ -2144,30 +2569,37 @@ function speakSmart(word, accent = "us", targetWin, options) {
   const seq = ++playbackSeq;
   const AudioCtor = resolveWin(targetWin)?.Audio ?? (typeof Audio !== "undefined" ? Audio : void 0);
   if (!AudioCtor) {
-    speakWithBrowser(word, accent, targetWin, options?.ttsRate);
+    speakWithBrowser(word, accent, targetWin, options?.ttsRate, options?.onProgress);
     return;
   }
+  const finishLoading = beginLoadingState(options?.onLoadingChange);
   const audio = new AudioCtor();
   audio.src = getYoudaoAudioUrl(trimmed, accent);
   currentAudio = audio;
   const fallback = () => {
-    if (seq !== playbackSeq || currentAudio !== audio) return;
+    if (seq !== playbackSeq || currentAudio !== audio) {
+      finishLoading();
+      return;
+    }
     currentAudio = null;
     void speakWithBingNeural(trimmed, accent, targetWin, options);
   };
+  audio.onplaying = () => finishLoading();
   audio.onended = () => {
+    finishLoading();
     if (currentAudio === audio) {
       currentAudio = null;
     }
   };
   audio.onerror = fallback;
   try {
-    Promise.resolve(audio.play()).catch(fallback);
+    Promise.resolve(audio.play()).then(() => finishLoading(), fallback);
   } catch {
     fallback();
   }
 }
 function stopSpeech(targetWin) {
+  clearProgressState();
   const targets = /* @__PURE__ */ new Set();
   const resolved = resolveWin(targetWin);
   if (resolved) targets.add(resolved);
@@ -2184,9 +2616,12 @@ function stopSpeech(targetWin) {
 }
 function stopAudio() {
   playbackSeq++;
+  clearLoadingState();
+  clearProgressState();
   if (currentAudio) {
     const audio = currentAudio;
     currentAudio = null;
+    audio.onplaying = null;
     audio.onended = null;
     audio.onerror = null;
     try {
@@ -2301,18 +2736,20 @@ var FingertipController = class {
       stopAll();
     }
   }
-  playTTS(word, accent, targetWin) {
+  playTTS(word, accent, targetWin, onLoadingChange, onProgress) {
     const cfg = this.host.getFingertipConfig();
     const resolvedAccent = accent ?? cfg.accent;
     if (cfg.ttsService === "browser") {
-      speakWithBrowser(word, resolvedAccent, targetWin, cfg.ttsRate);
+      speakWithBrowser(word, resolvedAccent, targetWin, cfg.ttsRate, onProgress);
     } else {
       speakSmart(word, resolvedAccent, targetWin, {
         ttsService: cfg.ttsService,
         bingVoiceEnUs: cfg.bingVoiceEnUs,
         bingVoiceEnGb: cfg.bingVoiceEnGb,
         bingVoiceZh: cfg.bingVoiceZh,
-        ttsRate: cfg.ttsRate
+        ttsRate: cfg.ttsRate,
+        onLoadingChange,
+        onProgress
       });
     }
   }
@@ -2372,7 +2809,7 @@ var FingertipController = class {
       showCategory: false,
       x: anchorX,
       y: anchorY,
-      onPlayTTS: (word, accent) => this.playTTS(word, accent, targetWin)
+      onPlayTTS: (word, accent, onLoadingChange, onProgress) => onProgress ? this.playTTS(word, accent, targetWin, onLoadingChange, onProgress) : this.playTTS(word, accent, targetWin, onLoadingChange)
     });
     const result = await translateSelection(text, {
       sentenceEngine: initialCfg.sentenceEngine,
@@ -2408,7 +2845,7 @@ var FingertipController = class {
       phonetics: result.phonetics,
       categories: result.categories,
       phoneticSource: result.phoneticSource,
-      onPlayTTS: (word, accent) => this.playTTS(word, accent, targetWin)
+      onPlayTTS: (word, accent, onLoadingChange, onProgress) => onProgress ? this.playTTS(word, accent, targetWin, onLoadingChange, onProgress) : this.playTTS(word, accent, targetWin, onLoadingChange)
     });
     if (cfg.autoPlayTTS && !result.error && result.mode === "word") {
       this.playTTS(text, cfg.accent, targetWin);
@@ -4967,7 +5404,7 @@ function showHelpModal(owner) {
     const doc = modal.contentEl.ownerDocument;
     for (const text of [
       "\u514D\u8D39\u7FFB\u8BD1\u8865\u5168\u7F3A\u5C11\u7684\u4E2D\u6587\u540D\u79F0\u548C\u4ECB\u7ECD\u3002\u540D\u79F0\u91C7\u7528\u673A\u5668\u76F4\u8BD1\uFF0C\u54C1\u724C\u540D\u53EF\u80FD\u4FDD\u7559\u539F\u6587\uFF1B\u5168\u90E8\u9F50\u5168\u65F6\u65E0\u9700\u91CD\u590D\u64CD\u4F5C\uFF0C\u53EF\u4ECE\u9875\u9762\u53F3\u4E0A\u89D2\u67E5\u770B\u63D2\u4EF6\u5217\u8868\u3002",
-      "AI \u751F\u6210\u540D\u79F0\u4E0E\u8BF4\u660E\u4F9D\u636E\u63D2\u4EF6\u4ECB\u7ECD\u548C\u516C\u5F00\u4F5C\u8005\u8D44\u6599\u3002\u751F\u6210\u4E0E\u754C\u9762\u6C49\u5316\u5171\u7528\u300C\u7FFB\u8BD1\u670D\u52A1\u300D\u914D\u7F6E\uFF08DeepL/DeepLX \u4EC5\u652F\u6301\u754C\u9762\u6C49\u5316\uFF09\uFF1B\u4FDD\u5B58\u5E76\u6D4B\u8BD5\u53EA\u9A8C\u8BC1\u8FDE\u63A5\uFF0C\u4E0D\u4F1A\u542F\u52A8\u6279\u91CF\u4EFB\u52A1\u3002\u6D4B\u8BD5\u548C\u751F\u6210\u53EF\u80FD\u4EA7\u751F\u63A5\u53E3\u8D39\u7528\u3002",
+      "AI \u751F\u6210\u540D\u79F0\u4E0E\u8BF4\u660E\u4F9D\u636E\u63D2\u4EF6\u4ECB\u7ECD\u548C\u516C\u5F00\u4F5C\u8005\u8D44\u6599\u3002\u751F\u6210\u4E0E\u754C\u9762\u6C49\u5316\u5171\u7528\u300CAI\u5F15\u64CE\u914D\u7F6E\u300D\u4E2D\u7684\u670D\u52A1\u8BBE\u7F6E\uFF08DeepL/DeepLX \u4EC5\u652F\u6301\u754C\u9762\u6C49\u5316\uFF09\uFF1B\u4FDD\u5B58\u5E76\u6D4B\u8BD5\u53EA\u9A8C\u8BC1\u8FDE\u63A5\uFF0C\u4E0D\u4F1A\u542F\u52A8\u6279\u91CF\u4EFB\u52A1\u3002\u6D4B\u8BD5\u548C\u751F\u6210\u53EF\u80FD\u4EA7\u751F\u63A5\u53E3\u8D39\u7528\u3002",
       "\u514D\u8D39\u670D\u52A1\u7531 MyMemory \u63D0\u4F9B\uFF0C\u533F\u540D\u989D\u5EA6\u6BCF\u5929 5,000 \u5B57\u7B26\uFF1B\u672C\u63D2\u4EF6\u6309\u6BCF\u5E93\u6BCF\u5929 4,500 \u5B57\u7B26\u4FDD\u62A4\u3002\u989D\u5EA6\u7528\u5B8C\u65F6\u4FDD\u7559\u5DF2\u6709\u7ED3\u679C\u3002",
       "\u53EA\u53D1\u9001\u63D2\u4EF6\u540D\u79F0\u3001\u4ECB\u7ECD\u548C\u5FC5\u8981\u7684\u516C\u5F00 README \u8282\u9009\uFF0C\u4E0D\u53D1\u9001\u7B14\u8BB0\u5185\u5BB9\u3002\u5BC6\u94A5\u4FDD\u5B58\u5230 Obsidian \u5BC6\u94A5\u5B58\u50A8\u3002\u4F60\u7684\u4E2A\u4EBA\u5907\u6CE8\u59CB\u7EC8\u4F18\u5148\u3002"
     ]) {
@@ -5050,9 +5487,9 @@ function renderFingertipPanel(panel, ctx) {
     );
     const activeService = SERVICES[p.data.settings.provider];
     const activeServiceReady = activeService.kind === "ai" ? p.isAIReady() : p.data.settings.provider === "deepl" ? Boolean(p.data.settings.secretId) : Boolean(p.data.settings.endpoint.trim());
-    const sentenceEngineDesc = cfg.sentenceEngine === "service" ? activeServiceReady ? `\u5F53\u524D\u670D\u52A1\uFF1A${activeService.name}\uFF08\u5DF2\u5C31\u7EEA\uFF09\uFF1B\u82E5\u8C03\u7528\u5931\u8D25\u5C06\u81EA\u52A8\u56DE\u9000\u514D\u8D39\u7F51\u9875\u6E90\u3002` : `\u5F53\u524D\u670D\u52A1\uFF1A${activeService.name}\uFF08\u5C1A\u672A\u914D\u7F6E\u5C31\u7EEA\uFF0C\u5C06\u81EA\u52A8\u56DE\u9000\u514D\u8D39\u7F51\u9875\u6E90\uFF1B\u53EF\u524D\u5F80\u300C\u7FFB\u8BD1\u670D\u52A1\u300D\u914D\u7F6E\uFF09\u3002` : "\u81EA\u52A8\u6A21\u5F0F\uFF1A500 \u5B57\u5185\u4E2D\u82F1\u53E5\u4F18\u5148\u8D70\u6709\u9053\u6574\u53E5\uFF0C\u8D85\u957F\u6BB5\u843D\u6216\u5916\u8BED\u81EA\u52A8\u56DE\u9000\u5FAE\u8F6F / \u817E\u8BAF\u3002";
+    const sentenceEngineDesc = cfg.sentenceEngine === "service" ? activeServiceReady ? `\u5F53\u524D\u670D\u52A1\uFF1A${activeService.name}\uFF08\u5DF2\u5C31\u7EEA\uFF09\uFF1B\u82E5\u8C03\u7528\u5931\u8D25\u5C06\u81EA\u52A8\u56DE\u9000\u514D\u8D39\u7F51\u9875\u6E90\u3002` : `\u5F53\u524D\u670D\u52A1\uFF1A${activeService.name}\uFF08\u5C1A\u672A\u914D\u7F6E\u5C31\u7EEA\uFF0C\u5C06\u81EA\u52A8\u56DE\u9000\u514D\u8D39\u7F51\u9875\u6E90\uFF1B\u53EF\u524D\u5F80\u300CAI\u5F15\u64CE\u914D\u7F6E\u300D\u914D\u7F6E\uFF09\u3002` : "\u81EA\u52A8\u6A21\u5F0F\uFF1A500 \u5B57\u5185\u4E2D\u82F1\u53E5\u4F18\u5148\u8D70\u6709\u9053\u6574\u53E5\uFF0C\u8D85\u957F\u6BB5\u843D\u6216\u5916\u8BED\u81EA\u52A8\u56DE\u9000\u5FAE\u8F6F / \u817E\u8BAF\u3002";
     new import_obsidian13.Setting(lookupSection.body).setName("\u53E5\u5B50\u7FFB\u8BD1\u6E90").setDesc(sentenceEngineDesc).addDropdown(
-      (d) => d.addOption("auto", "\u81EA\u52A8\uFF08\u6709\u9053\u4F18\u5148\uFF0C\u81EA\u52A8\u56DE\u9000\uFF09").addOption("youdao", "\u6709\u9053\u7FFB\u8BD1\uFF08\u514D\u8D39\uFF0C\u56FD\u5185\u76F4\u8FDE\uFF09").addOption("microsoft", "\u5FAE\u8F6F\u7FFB\u8BD1\uFF08Bing \u514D\u8D39\uFF09").addOption("tencent", "\u817E\u8BAF\u4EA4\u4E92\u7FFB\u8BD1\uFF08\u514D\u8D39\uFF09").addOption("google", "Google \u7FFB\u8BD1\uFF08\u514D\u8D39\uFF0C\u9700\u4EE3\u7406\uFF09").addOption("service", "\u590D\u7528\u63D2\u4EF6\u300C\u7FFB\u8BD1\u670D\u52A1\u300D").setValue(cfg.sentenceEngine).setDisabled(conflict).onChange((value) => {
+      (d) => d.addOption("auto", "\u81EA\u52A8\uFF08\u6709\u9053\u4F18\u5148\uFF0C\u81EA\u52A8\u56DE\u9000\uFF09").addOption("youdao", "\u6709\u9053\u7FFB\u8BD1\uFF08\u514D\u8D39\uFF0C\u56FD\u5185\u76F4\u8FDE\uFF09").addOption("microsoft", "\u5FAE\u8F6F\u7FFB\u8BD1\uFF08Bing \u514D\u8D39\uFF09").addOption("tencent", "\u817E\u8BAF\u4EA4\u4E92\u7FFB\u8BD1\uFF08\u514D\u8D39\uFF09").addOption("google", "Google \u7FFB\u8BD1\uFF08\u514D\u8D39\uFF0C\u9700\u4EE3\u7406\uFF09").addOption("service", "\u590D\u7528\u63D2\u4EF6\u300CAI\u5F15\u64CE\u914D\u7F6E\u300D").setValue(cfg.sentenceEngine).setDisabled(conflict).onChange((value) => {
         void updateConfig({ sentenceEngine: value });
       })
     );
@@ -5149,7 +5586,7 @@ function renderNotesPanel(panel, owner, onRunBatch) {
   const aiSection = element(doc, "div", "pzn-card pzn-ai-step");
   new import_obsidian14.Setting(aiSection).setName("AI \u7FFB\u8BD1\u540D\u79F0\u4E0E\u4F7F\u7528\u8BF4\u660E").setHeading();
   aiSection.append(
-    element(doc, "p", "pzn-muted", "\u4F9D\u636E\u63D2\u4EF6\u4ECB\u7ECD\u4E0E\u4F5C\u8005\u516C\u5F00\u8D44\u6599\u751F\u6210\uFF0C\u590D\u7528\u300C\u7FFB\u8BD1\u670D\u52A1\u300D\u4E2D\u7684 AI \u6A21\u578B\u914D\u7F6E\uFF0C\u4E0D\u8986\u76D6\u4E2A\u4EBA\u5907\u6CE8\u3002")
+    element(doc, "p", "pzn-muted", "\u4F9D\u636E\u63D2\u4EF6\u4ECB\u7ECD\u4E0E\u4F5C\u8005\u516C\u5F00\u8D44\u6599\u751F\u6210\uFF0C\u590D\u7528\u300CAI\u5F15\u64CE\u914D\u7F6E\u300D\u4E2D\u7684 AI \u6A21\u578B\u914D\u7F6E\uFF0C\u4E0D\u8986\u76D6\u4E2A\u4EBA\u5907\u6CE8\u3002")
   );
   const aiStatus = element(doc, "p", "pzn-result-status");
   aiStatus.setAttribute("role", "status");
@@ -5218,7 +5655,7 @@ function refreshNotesPanel(refs, owner, manifests, messages, busy) {
   refs.freeStatus.textContent = notesRunning && run?.kind === "notes-free" ? "" : messages.translation || (missing === null ? "\u6B63\u5728\u8BFB\u53D6\u63D2\u4EF6\u6E05\u5355\u2026" : missing === 0 ? "\u4E2D\u6587\u540D\u79F0\u4E0E\u8BF4\u660E\u5DF2\u9F50\u5168\uFF0C\u65E0\u9700\u514D\u8D39\u7FFB\u8BD1\u3002" : `\u6709 ${missing} \u4E2A\u63D2\u4EF6\u7F3A\u5C11\u4E2D\u6587\u540D\u79F0\u6216\u8BF4\u660E\u3002`);
   refs.aiButton.textContent = aiMissing === null ? "AI \u7FFB\u8BD1\u540D\u79F0\u4E0E\u4F7F\u7528\u8BF4\u660E" : `AI \u7FFB\u8BD1\u540D\u79F0\u4E0E\u4F7F\u7528\u8BF4\u660E\uFF08${aiMissing} \u4E2A\uFF09`;
   refs.aiButton.disabled = busy || machineOnly || !owner.isAIReady() || aiMissing === null || aiMissing === 0;
-  refs.aiStatus.textContent = notesRunning && run?.kind === "notes-ai" ? "" : messages.ai || (machineOnly ? `\u5F53\u524D\u670D\u52A1\u4E3A\u300C${activeServiceDef.name}\u300D\uFF0C\u4EC5\u652F\u6301\u754C\u9762\u6C49\u5316\uFF1B\u5982\u9700\u751F\u6210\u63D2\u4EF6\u7B80\u4ECB\u8BF7\u5207\u56DE AI \u670D\u52A1\u3002` : !owner.isAIReady() ? "\u5C1A\u672A\u914D\u7F6E\u6216\u9A8C\u8BC1 AI \u670D\u52A1\uFF0C\u8BF7\u5148\u5230\u300C\u7FFB\u8BD1\u670D\u52A1\u300D\u9875\u7B7E\u4FDD\u5B58\u5E76\u6D4B\u8BD5\u3002" : aiMissing === null ? "\u6B63\u5728\u8BFB\u53D6\u63D2\u4EF6\u6E05\u5355\u2026" : aiMissing === 0 ? "\u5F53\u524D\u65E0\u9700\u66F4\u65B0\u3002" : `\u5F85\u751F\u6210 ${aiMissing} \u4E2A\u63D2\u4EF6\u7684\u4E2D\u6587\u8D44\u6599`);
+  refs.aiStatus.textContent = notesRunning && run?.kind === "notes-ai" ? "" : messages.ai || (machineOnly ? `\u5F53\u524D\u670D\u52A1\u4E3A\u300C${activeServiceDef.name}\u300D\uFF0C\u4EC5\u652F\u6301\u754C\u9762\u6C49\u5316\uFF1B\u5982\u9700\u751F\u6210\u63D2\u4EF6\u7B80\u4ECB\u8BF7\u5207\u56DE AI \u670D\u52A1\u3002` : !owner.isAIReady() ? "\u5C1A\u672A\u914D\u7F6E\u6216\u9A8C\u8BC1 AI \u670D\u52A1\uFF0C\u8BF7\u5148\u5230\u300CAI\u5F15\u64CE\u914D\u7F6E\u300D\u9875\u7B7E\u4FDD\u5B58\u5E76\u6D4B\u8BD5\u3002" : aiMissing === null ? "\u6B63\u5728\u8BFB\u53D6\u63D2\u4EF6\u6E05\u5355\u2026" : aiMissing === 0 ? "\u5F53\u524D\u65E0\u9700\u66F4\u65B0\u3002" : `\u5F85\u751F\u6210 ${aiMissing} \u4E2A\u63D2\u4EF6\u7684\u4E2D\u6587\u8D44\u6599`);
   const aiRunning = Boolean(run && (run.kind === "notes-ai" || run.kind === "settings-ui" && run.mode === "ai"));
   const freeRunning = Boolean(
     run && (run.kind === "notes-free" || run.kind === "settings-ui" && run.mode === "translation")
@@ -12444,7 +12881,7 @@ var ChineseNotesSettings = class extends import_obsidian20.PluginSettingTab {
       return el;
     };
     const header = element(doc, "header", "pzn-header");
-    const heading = new import_obsidian20.Setting(header).setName("\u7FFB\u8BD1\u670D\u52A1").setHeading();
+    const heading = new import_obsidian20.Setting(header).setName("AI\u5F15\u64CE\u914D\u7F6E").setHeading();
     heading.settingEl.classList.add("pzn-title");
     const listButton = button(header, "\u67E5\u770B\u63D2\u4EF6\u5217\u8868 \u2197", () => this.owner.openPluginList(), "pzn-text-button");
     const summary = element(doc, "p", "pzn-overview", "");
@@ -12454,11 +12891,11 @@ var ChineseNotesSettings = class extends import_obsidian20.PluginSettingTab {
     const panels = {};
     const tabButtons = {};
     const modes = [
-      ["service", "\u7FFB\u8BD1\u670D\u52A1"],
-      ["ui", "\u754C\u9762\u6C49\u5316"],
-      ["notes", "\u63D2\u4EF6\u7B80\u4ECB"],
-      ["fingertip", "\u5212\u8BCD\u7FFB\u8BD1"],
-      ["window", "\u8BBE\u7F6E\u7A97\u53E3"]
+      ["service", "AI\u5F15\u64CE\u914D\u7F6E"],
+      ["ui", "\u63D2\u4EF6\u754C\u9762\u6C49\u5316"],
+      ["notes", "\u63D2\u4EF6\u8BD1\u6CE8"],
+      ["fingertip", "\u5212\u8BCD\u67E5\u8BD1"],
+      ["window", "\u8BBE\u7F6E\u7A97\u53E3\u5E03\u5C40"]
     ];
     for (const [index, [mode, title]] of modes.entries()) {
       const tab = button(tabs, title, () => this.setMode(mode), "pzn-mode-tab");
@@ -12537,11 +12974,11 @@ var ChineseNotesSettings = class extends import_obsidian20.PluginSettingTab {
       tab.tabIndex = this.mode === mode ? 0 : -1;
     }
     const titles = {
-      service: "\u7FFB\u8BD1\u670D\u52A1",
-      ui: "\u754C\u9762\u6C49\u5316",
-      notes: "\u63D2\u4EF6\u7B80\u4ECB",
-      fingertip: "\u5212\u8BCD\u7FFB\u8BD1",
-      window: "\u8BBE\u7F6E\u7A97\u53E3"
+      service: "AI\u5F15\u64CE\u914D\u7F6E",
+      ui: "\u63D2\u4EF6\u754C\u9762\u6C49\u5316",
+      notes: "\u63D2\u4EF6\u8BD1\u6CE8",
+      fingertip: "\u5212\u8BCD\u67E5\u8BD1",
+      window: "\u8BBE\u7F6E\u7A97\u53E3\u5E03\u5C40"
     };
     const overviews = {
       service: "\u7EDF\u4E00\u914D\u7F6E AI \u4E0E\u673A\u5668\u7FFB\u8BD1\u670D\u52A1\u3002AI \u670D\u52A1\u540C\u65F6\u7528\u4E8E\u754C\u9762\u6C49\u5316\u4E0E\u63D2\u4EF6\u7B80\u4ECB\u751F\u6210\uFF0CDeepL / DeepLX \u4EC5\u7528\u4E8E\u754C\u9762\u6C49\u5316\u3002",
@@ -12568,7 +13005,7 @@ var ChineseNotesSettings = class extends import_obsidian20.PluginSettingTab {
     this.refreshUI();
     try {
       if (mode === "ai" && !this.owner.isAIReady()) {
-        throw new Error("\u5C1A\u672A\u914D\u7F6E\u6216\u9A8C\u8BC1 AI \u670D\u52A1\uFF0C\u8BF7\u5148\u5728\u300C\u7FFB\u8BD1\u670D\u52A1\u300D\u4FDD\u5B58\u5E76\u6D4B\u8BD5\u3002");
+        throw new Error("\u5C1A\u672A\u914D\u7F6E\u6216\u9A8C\u8BC1 AI \u670D\u52A1\uFF0C\u8BF7\u5148\u5728\u300CAI\u5F15\u64CE\u914D\u7F6E\u300D\u4FDD\u5B58\u5E76\u6D4B\u8BD5\u3002");
       }
       const result = await this.owner.generateBatch(mode, () => this.refreshUI());
       this.messages[mode] = `\u5DF2\u5904\u7406 ${result.done} \u4E2A\u63D2\u4EF6\u7684\u540D\u79F0\u4E0E\u7528\u9014\u8BF4\u660E\u3002`;

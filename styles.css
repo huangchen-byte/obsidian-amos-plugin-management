@@ -261,11 +261,13 @@
 .pzn-settings .pzn-text-button { padding: 0; }
 .pzn-settings .pzn-text-button:hover { color: var(--text-normal); background: transparent; }
 .pzn-mode-tabs {
-  display: flex; gap: 4px; width: fit-content; max-width: 100%;
+  display: flex; gap: 4px; width: fit-content; max-width: 100%; box-sizing: border-box;
+  overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
   padding: 4px; border: 1px solid var(--background-modifier-border);
   border-radius: 9px; background: var(--background-secondary);
 }
-.pzn-settings .pzn-mode-tab { padding: 7px 17px; border-radius: 6px; white-space: nowrap; }
+.pzn-mode-tabs::-webkit-scrollbar { display: none; }
+.pzn-settings .pzn-mode-tab { flex-shrink: 0; padding: 7px 17px; border-radius: 6px; white-space: nowrap; }
 .pzn-settings .pzn-mode-tab:hover { color: var(--text-normal); background: var(--background-modifier-hover); }
 .pzn-settings .pzn-mode-tab[aria-selected="true"] {
   color: var(--text-normal); background: var(--background-primary);
@@ -1246,6 +1248,33 @@
   color: var(--text-accent);
 }
 
+.fingertip-translation-popover button.fingertip-translation-tts .tts-icon-spinner {
+  display: none;
+}
+
+.fingertip-translation-popover button.fingertip-translation-tts.is-loading {
+  color: var(--text-accent);
+  cursor: progress;
+}
+
+.fingertip-translation-popover button.fingertip-translation-tts.is-loading .tts-icon-speaker {
+  display: none;
+}
+
+.fingertip-translation-popover button.fingertip-translation-tts.is-loading .tts-icon-spinner {
+  display: block;
+  animation: fingertip-tts-spin 0.75s linear infinite;
+}
+
+@keyframes fingertip-tts-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .fingertip-translation-popover .popover-content {
   display: flex;
   flex-direction: column;
@@ -1397,6 +1426,25 @@
   overflow: hidden;
   flex: 1;
   min-width: 0;
+}
+
+.fingertip-translation-popover .popover-original-clamped.is-tts-playing {
+  display: block;
+  -webkit-line-clamp: unset;
+  -webkit-box-orient: initial;
+  max-height: 112px;
+  overflow-y: auto;
+  padding-right: 4px;
+  cursor: default;
+}
+
+.fingertip-translation-popover .tts-token {
+  transition: color 0.12s ease;
+}
+
+.fingertip-translation-popover .popover-original .tts-token.is-tts-spoken,
+.fingertip-translation-popover .popover-translation .tts-token.is-tts-spoken {
+  color: var(--text-accent);
 }
 
 .fingertip-translation-popover.fingertip-mode-sentence .popover-content {

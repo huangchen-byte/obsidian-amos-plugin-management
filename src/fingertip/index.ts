@@ -30,6 +30,7 @@ export {
 } from "./sentence-engines";
 export {
   escapeSsml,
+  estimateCharIndexInChunk,
   fetchBingTtsAudio,
   getYoudaoAudioUrl,
   isPlaying,
@@ -40,10 +41,13 @@ export {
   speakWithBrowser,
   speakWithYoudao,
   splitTextForBingTts,
+  splitTextForBingTtsWithOffsets,
   stopAll,
   stopAudio,
   stopSpeech,
   type BingTtsOptions,
+  type TtsProgressEvent,
+  type TtsTextChunk,
 } from "./tts";
 export {
   FINGERTIP_DEFAULTS,

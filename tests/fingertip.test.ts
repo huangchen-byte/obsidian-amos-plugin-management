@@ -3,11 +3,13 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   FINGERTIP_DEFAULTS,
   FINGERTIP_MAX_SENTENCE_LENGTH,
+  FingertipPopover,
   calculateBestPosition,
   classifyLookupText,
   cleanTranslationOutput,
   detectDirection,
   escapeSsml,
+  estimateCharIndexInChunk,
   extractLegacyFingertipPatch,
   fetchBingTtsAudio,
   fingertipData,
@@ -19,8 +21,11 @@ import {
   resolveBingVoice,
   speakSmart,
   speakWithBingNeural,
+  speakWithBrowser,
   splitTextForBingTts,
+  splitTextForBingTtsWithOffsets,
   stopAll,
+  type TtsProgressEvent,
   translateGoogle,
   translateMicrosoft,
   translateSelection,
@@ -315,7 +320,7 @@ describe("划词翻译控制器集成（触发模式、弹窗交互、冲突保�
     const playSpy = vi.spyOn(plugin.fingertip, "playTTS");
     const ukBtn = popover.querySelectorAll<HTMLButtonElement>("button.phonetic-tts")[1];
     ukBtn.click();
-    expect(playSpy).toHaveBeenCalledWith("test", "uk", window);
+    expect(playSpy).toHaveBeenCalledWith("test", "uk", window, expect.any(Function));
     expect(plugin.data.fingertip.accent).toBe("us");
 
     // 弹窗内部选区 mouseup 不应触发重新查词
@@ -872,6 +877,8 @@ describe("句子弹窗 UI、复制按钮、加载态、中文 TTS 与自动发�
       "I have a design review tomorrow and need to explain the new translation routing scheme clearly.",
       "uk",
       window,
+      expect.any(Function),
+      expect.any(Function),
     );
 
     plugin.dispose();
@@ -996,5 +1003,315 @@ describe("句子弹窗 UI、复制按钮、加载态、中文 TTS 与自动发�
     });
     expect(buf.byteLength).toBe(3);
     expect(pageCalls).toBe(2);
+  });
+
+  test("点击小喇叭在请求加载期间切换为转圈动效，开始播放或中途打断时恢复小喇叭", async () => {
+    resetBingSessionCache();
+    let releaseTts: (() => void) | null = null;
+    setRequestHandler(async (opts) => {
+      const req = opts as { url: string };
+      if (req.url.includes("cn.bing.com/translator")) {
+        return { status: 200, text: BING_SAMPLE_HTML };
+      }
+      if (req.url.includes("/tfettts")) {
+        await new Promise<void>((resolve) => {
+          releaseTts = resolve;
+        });
+        return { status: 200, arrayBuffer: new Uint8Array([1, 2, 3, 4]).buffer };
+      }
+      throw new Error(`unexpected url: ${req.url}`);
+    });
+
+    const origAudio = window.Audio;
+    const origCreateObjectURL = window.URL.createObjectURL;
+    const origRevokeObjectURL = window.URL.revokeObjectURL;
+    Object.defineProperty(window, "Audio", {
+      configurable: true,
+      writable: true,
+      value: class {
+        src = "";
+        paused = false;
+        currentTime = 0;
+        onplaying: (() => void) | null = null;
+        onended: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        pause() {
+          this.paused = true;
+        }
+        play() {
+          queueMicrotask(() => {
+            this.onplaying?.();
+            this.onended?.();
+          });
+          return Promise.resolve();
+        }
+      },
+    });
+    window.URL.createObjectURL = () => "blob:mock-tts-spin";
+    window.URL.revokeObjectURL = () => {};
+
+    const popover = new FingertipPopover();
+    try {
+      popover.show(document, {
+        mode: "sentence",
+        direction: "zh2en",
+        text: "Hello world.",
+        originalText: "你好世界。",
+        speakLang: "zh-CN",
+        accent: "us",
+        showPhonetic: false,
+        phoneticMode: "both",
+        showCategory: false,
+        x: 200,
+        y: 200,
+        onPlayTTS: (word, accent, onLoadingChange) => {
+          speakSmart(word, accent, window, { ttsService: "bing", onLoadingChange });
+        },
+      });
+
+      const el = popover.getElement()!;
+      const headerTtsBtn = el.querySelector<HTMLButtonElement>(".popover-header button.fingertip-translation-tts")!;
+      const transTtsBtn = el.querySelector<HTMLButtonElement>("button.popover-translation-tts")!;
+      expect(headerTtsBtn.querySelector(".tts-icon-speaker")).not.toBeNull();
+      expect(headerTtsBtn.querySelector(".tts-icon-spinner")).not.toBeNull();
+      expect(headerTtsBtn.classList.contains("is-loading")).toBe(false);
+
+      // 1. 点击头部小喇叭：请求挂起期间进入转圈加载态
+      headerTtsBtn.click();
+      expect(headerTtsBtn.classList.contains("is-loading")).toBe(true);
+      expect(headerTtsBtn.getAttribute("aria-busy")).toBe("true");
+      expect(headerTtsBtn.title).toBe("正在加载发音…");
+
+      // 2. 请求返回并开始播放后自动恢复小喇叭
+      await vi.waitFor(() => {
+        expect(releaseTts).not.toBeNull();
+      });
+      releaseTts!();
+      releaseTts = null;
+      await vi.waitFor(() => {
+        expect(headerTtsBtn.classList.contains("is-loading")).toBe(false);
+      });
+      expect(headerTtsBtn.getAttribute("aria-busy")).toBe("false");
+      expect(headerTtsBtn.title).toBe("点击发音");
+
+      // 3. 加载中途点击另一个小喇叭，原按钮立刻恢复小喇叭，新按钮进入加载态
+      headerTtsBtn.click();
+      expect(headerTtsBtn.classList.contains("is-loading")).toBe(true);
+      transTtsBtn.click();
+      expect(headerTtsBtn.classList.contains("is-loading")).toBe(false);
+      expect(transTtsBtn.classList.contains("is-loading")).toBe(true);
+
+      // 4. 停止播放时新按钮也立刻恢复
+      stopAll(window);
+      expect(transTtsBtn.classList.contains("is-loading")).toBe(false);
+    } finally {
+      popover.hide();
+      stopAll(window);
+      Object.defineProperty(window, "Audio", { configurable: true, writable: true, value: origAudio });
+      window.URL.createObjectURL = origCreateObjectURL;
+      window.URL.revokeObjectURL = origRevokeObjectURL;
+    }
+  });
+
+  test("splitTextForBingTtsWithOffsets 保留原文偏移量，estimateCharIndexInChunk 单词对齐且单调递增", () => {
+    const sample = "  First sentence, hello world.\n  Second line with 2026 release!  ";
+    const chunks = splitTextForBingTtsWithOffsets(sample, 32);
+    expect(chunks.length).toBeGreaterThanOrEqual(2);
+    for (const chunk of chunks) {
+      expect(sample.slice(chunk.start, chunk.end)).toBe(chunk.text);
+    }
+
+    const line = "Hello world, 2026!";
+    expect(estimateCharIndexInChunk(line, 0)).toBe(0);
+    expect(estimateCharIndexInChunk(line, 1)).toBe(line.length);
+
+    let prev = 0;
+    for (const ratio of [0.05, 0.2, 0.4, 0.6, 0.85, 0.99]) {
+      const idx = estimateCharIndexInChunk(line, ratio);
+      expect(idx).toBeGreaterThanOrEqual(prev);
+      expect(idx).toBeLessThanOrEqual(line.length);
+      // 落点不能停在英文单词/数字串中间
+      if (idx > 0 && idx < line.length) {
+        expect(/[A-Za-z0-9]/.test(line[idx - 1]) && /[A-Za-z0-9]/.test(line[idx])).toBe(false);
+      }
+      prev = idx;
+    }
+  });
+
+  test("speakWithBingNeural 播放进度回调驱动长句逐词累计高亮，播完后恢复原色并收起展开态", async () => {
+    setRequestHandler(async (opts) => {
+      const req = opts as { url: string };
+      if (req.url.includes("/translator")) {
+        return { status: 200, text: BING_SAMPLE_HTML };
+      }
+      return { status: 200, arrayBuffer: new Uint8Array([1, 2, 3]).buffer };
+    });
+
+    const origAudio = window.Audio;
+    const origCreateObjectURL = window.URL.createObjectURL;
+    const origRevokeObjectURL = window.URL.revokeObjectURL;
+    const origRaf = window.requestAnimationFrame;
+    const origCancelRaf = window.cancelAnimationFrame;
+
+    let activeAudio: {
+      currentTime: number;
+      duration: number;
+      onplaying: (() => void) | null;
+      onended: (() => void) | null;
+      onerror: (() => void) | null;
+    } | null = null;
+    let rafCallback: FrameRequestCallback | null = null;
+    const triggerRaf = (t: number) => {
+      rafCallback?.(t);
+    };
+
+    Object.defineProperty(window, "Audio", {
+      configurable: true,
+      writable: true,
+      value: class {
+        src = "";
+        paused = false;
+        currentTime = 0;
+        duration = 4;
+        onplaying: (() => void) | null = null;
+        onended: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        pause() {
+          this.paused = true;
+        }
+        play() {
+          activeAudio = this;
+          this.onplaying?.();
+          return Promise.resolve();
+        }
+      },
+    });
+    window.URL.createObjectURL = () => "blob:mock-tts-hl";
+    window.URL.revokeObjectURL = () => {};
+    window.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      rafCallback = cb;
+      return 1;
+    }) as typeof window.requestAnimationFrame;
+    window.cancelAnimationFrame = () => {
+      rafCallback = null;
+    };
+
+    const popover = new FingertipPopover();
+    try {
+      const originalSentence = "Alpha beta gamma delta.";
+      const translatedSentence = "One two three.";
+      popover.show(document, {
+        mode: "sentence",
+        direction: "zh2en",
+        text: translatedSentence,
+        originalText: originalSentence,
+        speakLang: "en",
+        accent: "us",
+        showPhonetic: false,
+        phoneticMode: "both",
+        showCategory: false,
+        x: 200,
+        y: 200,
+        onPlayTTS: (word, accent, onLoadingChange, onProgress) => {
+          speakSmart(word, accent, window, { ttsService: "bing", onLoadingChange, onProgress });
+        },
+      });
+
+      const el = popover.getElement()!;
+      const originalDiv = el.querySelector<HTMLElement>(".popover-original-clamped")!;
+      const headerTtsBtn = el.querySelector<HTMLButtonElement>(".popover-header button.fingertip-translation-tts")!;
+      const transTtsBtn = el.querySelector<HTMLButtonElement>("button.popover-translation-tts")!;
+
+      // 分词渲染后 textContent 与原文严格一致，未播放时保持 2 行省略态
+      expect(originalDiv.textContent).toBe(originalSentence);
+      expect(originalDiv.classList.contains("is-tts-playing")).toBe(false);
+      expect(originalDiv.querySelectorAll(".tts-token").length).toBeGreaterThanOrEqual(4);
+      expect(originalDiv.querySelectorAll(".tts-token.is-tts-spoken")).toHaveLength(0);
+
+      // 1. 点击播放原文：进入展开态
+      headerTtsBtn.click();
+      await vi.waitFor(() => {
+        expect(activeAudio).not.toBeNull();
+      });
+      expect(originalDiv.classList.contains("is-tts-playing")).toBe(true);
+
+      // 2. 推进播放进度到 50%：前半句词累计变色，后半句保持未读
+      activeAudio!.currentTime = 2;
+      triggerRaf(16);
+      const spokenAtMid = [...originalDiv.querySelectorAll(".tts-token.is-tts-spoken")].map((n) => n.textContent);
+      expect(spokenAtMid.length).toBeGreaterThanOrEqual(2);
+      expect(spokenAtMid[0]).toBe("Alpha");
+      expect(spokenAtMid).not.toContain("delta");
+
+      // 3. 播放结束：清除全部高亮，收起展开态，scrollTop 复位
+      activeAudio!.onended?.();
+      await vi.waitFor(() => {
+        expect(originalDiv.classList.contains("is-tts-playing")).toBe(false);
+      });
+      expect(originalDiv.querySelectorAll(".tts-token.is-tts-spoken")).toHaveLength(0);
+      expect(originalDiv.scrollTop).toBe(0);
+
+      // 4. zh2en 底部朗读译文按钮同样支持累计高亮，且 stopAll 立即恢复原色
+      activeAudio = null;
+      transTtsBtn.click();
+      await vi.waitFor(() => {
+        expect(activeAudio).not.toBeNull();
+      });
+      activeAudio!.currentTime = 2;
+      triggerRaf(32);
+      const transSpoken = [...el.querySelectorAll(".popover-content .tts-token.is-tts-spoken")];
+      expect(transSpoken.length).toBeGreaterThanOrEqual(1);
+      stopAll(window);
+      expect(el.querySelectorAll(".popover-content .tts-token.is-tts-spoken")).toHaveLength(0);
+    } finally {
+      popover.hide();
+      stopAll(window);
+      Object.defineProperty(window, "Audio", { configurable: true, writable: true, value: origAudio });
+      window.URL.createObjectURL = origCreateObjectURL;
+      window.URL.revokeObjectURL = origRevokeObjectURL;
+      window.requestAnimationFrame = origRaf;
+      window.cancelAnimationFrame = origCancelRaf;
+    }
+  });
+
+  test("speakWithBrowser 通过 onboundary 与 onend 驱动累计高亮进度并在结束时复位", () => {
+    const events: TtsProgressEvent[] = [];
+    let lastUtterance: {
+      onstart?: (() => void) | null;
+      onboundary?: ((ev: SpeechSynthesisEvent) => void) | null;
+      onend?: (() => void) | null;
+    } | null = null;
+    const fakeWin = {
+      speechSynthesis: {
+        speak: (u: typeof lastUtterance) => {
+          lastUtterance = u;
+        },
+        cancel: () => {},
+      },
+      SpeechSynthesisUtterance: class {
+        lang = "";
+        rate = 1;
+        pitch = 1;
+        onstart: (() => void) | null = null;
+        onboundary: ((ev: SpeechSynthesisEvent) => void) | null = null;
+        onend: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        constructor(public text: string) {}
+      },
+    } as unknown as Window;
+
+    speakWithBrowser("Hello world", "us", fakeWin, "+0%", (ev) => events.push(ev));
+    expect(lastUtterance).not.toBeNull();
+    lastUtterance!.onstart?.();
+    lastUtterance!.onboundary?.({ charIndex: 0, charLength: 5 } as SpeechSynthesisEvent);
+    lastUtterance!.onboundary?.({ charIndex: 6, charLength: 5 } as SpeechSynthesisEvent);
+    lastUtterance!.onend?.();
+
+    expect(events).toEqual([
+      { phase: "start", charIndex: 0 },
+      { phase: "progress", charIndex: 5 },
+      { phase: "progress", charIndex: 11 },
+      { phase: "end", charIndex: 0 },
+    ]);
   });
 });

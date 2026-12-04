@@ -112,7 +112,7 @@ export function renderFingertipPanel(panel: HTMLElement, ctx: SettingsPanelConte
       cfg.sentenceEngine === "service"
         ? activeServiceReady
           ? `当前服务：${activeService.name}（已就绪）；若调用失败将自动回退免费网页源。`
-          : `当前服务：${activeService.name}（尚未配置就绪，将自动回退免费网页源；可前往「翻译服务」配置）。`
+          : `当前服务：${activeService.name}（尚未配置就绪，将自动回退免费网页源；可前往「AI引擎配置」配置）。`
         : "自动模式：500 字内中英句优先走有道整句，超长段落或外语自动回退微软 / 腾讯。";
 
     new Setting(lookupSection.body)
@@ -125,7 +125,7 @@ export function renderFingertipPanel(panel: HTMLElement, ctx: SettingsPanelConte
           .addOption("microsoft", "微软翻译（Bing 免费）")
           .addOption("tencent", "腾讯交互翻译（免费）")
           .addOption("google", "Google 翻译（免费，需代理）")
-          .addOption("service", "复用插件「翻译服务」")
+          .addOption("service", "复用插件「AI引擎配置」")
           .setValue(cfg.sentenceEngine)
           .setDisabled(conflict)
           .onChange((value) => {

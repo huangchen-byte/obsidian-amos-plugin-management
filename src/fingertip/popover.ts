@@ -1,3 +1,4 @@
+import type { TtsProgressEvent } from "./tts";
 import type { FingertipAccent, FingertipPhoneticMode } from "./types";
 import type { YoudaoMeaning, YoudaoPhonetics } from "./youdao";
 
@@ -24,7 +25,12 @@ export interface FingertipPopoverOptions {
   phonetics?: YoudaoPhonetics;
   categories?: string[];
   phoneticSource?: "plus" | "webpage";
-  onPlayTTS: (word: string, accent: FingertipAccent) => void;
+  onPlayTTS: (
+    word: string,
+    accent: FingertipAccent,
+    onLoadingChange?: (loading: boolean) => void,
+    onProgress?: (event: TtsProgressEvent) => void,
+  ) => void;
   onCopy?: (text: string) => Promise<void> | void;
 }
 
@@ -53,6 +59,7 @@ export function calculateBestPosition(
 
 function createSpeakerIcon(doc: Document, size: number): SVGElement {
   const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", "tts-icon-speaker");
   svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("width", String(size));
   svg.setAttribute("height", String(size));
@@ -60,6 +67,30 @@ function createSpeakerIcon(doc: Document, size: number): SVGElement {
   const path = doc.createElementNS("http://www.w3.org/2000/svg", "path");
   path.setAttribute("d", SPEAKER_ICON_PATH);
   svg.appendChild(path);
+  return svg;
+}
+
+function createSpinnerIcon(doc: Document, size: number): SVGElement {
+  const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", "tts-icon-spinner");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", String(size));
+  svg.setAttribute("height", String(size));
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2.4");
+  svg.setAttribute("stroke-linecap", "round");
+
+  const track = doc.createElementNS("http://www.w3.org/2000/svg", "circle");
+  track.setAttribute("cx", "12");
+  track.setAttribute("cy", "12");
+  track.setAttribute("r", "8.5");
+  track.setAttribute("stroke-opacity", "0.22");
+
+  const arc = doc.createElementNS("http://www.w3.org/2000/svg", "path");
+  arc.setAttribute("d", "M12 3.5a8.5 8.5 0 0 1 8.5 8.5");
+
+  svg.append(track, arc);
   return svg;
 }
 
@@ -89,22 +120,144 @@ function createCopyIcon(doc: Document): SVGElement {
   return svg;
 }
 
+interface HighlightToken {
+  el: HTMLSpanElement;
+  start: number;
+  end: number;
+}
+
+interface TtsHighlighter {
+  applyProgress: (event: TtsProgressEvent) => void;
+  reset: () => void;
+}
+
+const TTS_TOKEN_RE = /([A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*|[\u3400-\u9fff\uf900-\ufaff]|\s+|[^\sA-Za-z0-9\u3400-\u9fff\uf900-\ufaff])/g;
+
+function appendHighlightTokens(
+  doc: Document,
+  target: HTMLElement,
+  text: string,
+  baseOffset: number,
+  tokens: HighlightToken[],
+): void {
+  TTS_TOKEN_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = TTS_TOKEN_RE.exec(text)) !== null) {
+    const part = match[0];
+    if (/^\s+$/.test(part)) {
+      target.appendChild(doc.createTextNode(part));
+      continue;
+    }
+    const span = doc.createElement("span");
+    span.className = "tts-token";
+    span.textContent = part;
+    target.appendChild(span);
+    tokens.push({
+      el: span,
+      start: baseOffset + match.index,
+      end: baseOffset + match.index + part.length,
+    });
+  }
+}
+
+function createTtsHighlighter(
+  scrollContainer: HTMLElement,
+  tokens: HighlightToken[],
+  onExpand?: () => void,
+): TtsHighlighter {
+  let lastActiveEl: HTMLSpanElement | null = null;
+  let playing = false;
+
+  const clearSpoken = () => {
+    for (const token of tokens) {
+      token.el.classList.remove("is-tts-spoken");
+    }
+    lastActiveEl = null;
+  };
+
+  const reset = () => {
+    clearSpoken();
+    if (playing) {
+      playing = false;
+      scrollContainer.classList.remove("is-tts-playing");
+      scrollContainer.scrollTop = 0;
+    }
+  };
+
+  const scrollTokenIntoView = (el: HTMLSpanElement) => {
+    if (scrollContainer.scrollHeight <= scrollContainer.clientHeight + 2) return;
+    const containerRect = scrollContainer.getBoundingClientRect();
+    const tokenRect = el.getBoundingClientRect();
+    if (containerRect.height <= 0 || tokenRect.height <= 0) return;
+    if (tokenRect.top < containerRect.top + 2 || tokenRect.bottom > containerRect.bottom - 2) {
+      if (typeof el.scrollIntoView === "function") {
+        el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      } else {
+        scrollContainer.scrollTop = Math.max(0, el.offsetTop - scrollContainer.clientHeight / 2);
+      }
+    }
+  };
+
+  const applyProgress = (event: TtsProgressEvent) => {
+    if (!scrollContainer.isConnected) return;
+    if (event.phase === "end") {
+      reset();
+      return;
+    }
+    if (!playing) {
+      playing = true;
+      scrollContainer.classList.add("is-tts-playing");
+      onExpand?.();
+    }
+    if (event.phase === "start") {
+      clearSpoken();
+      return;
+    }
+
+    let latestEl: HTMLSpanElement | null = null;
+    for (const token of tokens) {
+      const spoken = token.start < event.charIndex;
+      token.el.classList.toggle("is-tts-spoken", spoken);
+      if (spoken) {
+        latestEl = token.el;
+      }
+    }
+    if (latestEl && latestEl !== lastActiveEl) {
+      lastActiveEl = latestEl;
+      scrollTokenIntoView(latestEl);
+    }
+  };
+
+  return { applyProgress, reset };
+}
+
 function createTtsButton(
   doc: Document,
   className: string,
   size: number,
   title: string,
-  onClick: () => void,
+  onClick: (setLoading: (loading: boolean) => void) => void,
 ): HTMLButtonElement {
   const btn = doc.createElement("button");
   btn.type = "button";
   btn.className = className;
   btn.title = title;
   btn.setAttribute("aria-label", title);
-  btn.appendChild(createSpeakerIcon(doc, size));
+  btn.setAttribute("aria-busy", "false");
+  btn.append(createSpeakerIcon(doc, size), createSpinnerIcon(doc, size));
+
+  const setLoading = (loading: boolean) => {
+    if (!btn.isConnected) return;
+    btn.classList.toggle("is-loading", loading);
+    btn.setAttribute("aria-busy", loading ? "true" : "false");
+    const label = loading ? "正在加载发音…" : title;
+    btn.title = label;
+    btn.setAttribute("aria-label", label);
+  };
+
   btn.addEventListener("click", (e) => {
     e.stopPropagation();
-    onClick();
+    onClick(setLoading);
   });
   return btn;
 }
@@ -117,7 +270,7 @@ function appendPhoneticItem(
   text: string,
   accent: FingertipAccent,
   phoneticSource: "plus" | "webpage" | undefined,
-  onSpeak: () => void,
+  onSpeak: (setLoading: (loading: boolean) => void) => void,
 ): void {
   const container = doc.createElement(tagName);
   container.className = className;
@@ -187,22 +340,43 @@ export class FingertipPopover {
       }
     }
 
+    const ensureWithinViewport = () => {
+      if (this.popover !== popover || !popover.isConnected) return;
+      const rect = popover.getBoundingClientRect();
+      if (rect.height <= 0 || win.innerHeight <= 0) return;
+      if (rect.bottom > win.innerHeight - 10) {
+        const nextTop = Math.max(10, win.innerHeight - rect.height - 10);
+        popover.style.top = `${nextTop}px`;
+      }
+    };
+
+    let originalHighlighter: TtsHighlighter | null = null;
     const headerDiv = doc.createElement("div");
     headerDiv.className = "popover-header";
     if (options.originalText) {
       const originalDiv = doc.createElement("div");
       originalDiv.className = isSentence ? "popover-original popover-original-clamped" : "popover-original";
-      originalDiv.textContent = options.originalText;
       if (isSentence) {
+        const tokens: HighlightToken[] = [];
+        appendHighlightTokens(doc, originalDiv, options.originalText, 0, tokens);
+        originalHighlighter = createTtsHighlighter(originalDiv, tokens, ensureWithinViewport);
+        this.cleanups.push(() => originalHighlighter?.reset());
         originalDiv.title = options.originalText;
+      } else {
+        originalDiv.textContent = options.originalText;
       }
       headerDiv.appendChild(originalDiv);
     }
 
     if (!isLoading && options.originalText && options.speakLang && phoneticEntries.length === 0) {
       headerDiv.appendChild(
-        createTtsButton(doc, "fingertip-translation-tts", 16, "点击发音", () =>
-          options.onPlayTTS(options.originalText!, options.accent),
+        createTtsButton(doc, "fingertip-translation-tts", 16, "点击发音", (setLoading) =>
+          options.onPlayTTS(
+            options.originalText!,
+            options.accent,
+            setLoading,
+            originalHighlighter?.applyProgress,
+          ),
         ),
       );
     }
@@ -223,7 +397,7 @@ export class FingertipPopover {
             entry.text,
             entry.accent,
             options.phoneticSource,
-            () => options.onPlayTTS(options.originalText!, entry.accent),
+            (setLoading) => options.onPlayTTS(options.originalText!, entry.accent, setLoading),
           );
         }
         phoneticDiv.appendChild(lineDiv);
@@ -237,7 +411,7 @@ export class FingertipPopover {
           entry.text,
           entry.accent,
           options.phoneticSource,
-          () => options.onPlayTTS(options.originalText!, entry.accent),
+          (setLoading) => options.onPlayTTS(options.originalText!, entry.accent, setLoading),
         );
       }
       popover.appendChild(phoneticDiv);
@@ -256,6 +430,7 @@ export class FingertipPopover {
       popover.appendChild(categoryDiv);
     }
 
+    let translationHighlighter: TtsHighlighter | null = null;
     const contentDiv = doc.createElement("div");
     contentDiv.className = "popover-content";
     if (isLoading) {
@@ -283,13 +458,30 @@ export class FingertipPopover {
         contentDiv.appendChild(transDiv);
       }
     } else if (isSentence) {
-      for (const line of options.text.split(/\r?\n/)) {
-        const trimmed = line.trim();
-        if (!trimmed) continue;
+      const highlightTranslation = options.direction === "zh2en" && !options.hasError;
+      const transTokens: HighlightToken[] = [];
+      const lineRe = /[^\r\n]+/g;
+      let lineMatch: RegExpExecArray | null;
+      while ((lineMatch = lineRe.exec(options.text)) !== null) {
+        const rawLine = lineMatch[0];
+        let lStart = 0;
+        let lEnd = rawLine.length;
+        while (lStart < lEnd && /\s/.test(rawLine[lStart])) lStart++;
+        while (lEnd > lStart && /\s/.test(rawLine[lEnd - 1])) lEnd--;
+        if (lStart >= lEnd) continue;
+        const trimmed = rawLine.slice(lStart, lEnd);
         const transDiv = doc.createElement("div");
         transDiv.className = "popover-translation";
-        transDiv.textContent = trimmed;
+        if (highlightTranslation) {
+          appendHighlightTokens(doc, transDiv, trimmed, lineMatch.index + lStart, transTokens);
+        } else {
+          transDiv.textContent = trimmed;
+        }
         contentDiv.appendChild(transDiv);
+      }
+      if (highlightTranslation && transTokens.length > 0) {
+        translationHighlighter = createTtsHighlighter(contentDiv, transTokens);
+        this.cleanups.push(() => translationHighlighter?.reset());
       }
     } else {
       for (const trans of options.text.split(/\s{2,}/)) {
@@ -357,7 +549,13 @@ export class FingertipPopover {
             "fingertip-translation-tts popover-translation-tts",
             14,
             "点击朗读英文译文",
-            () => options.onPlayTTS(options.text, options.accent),
+            (setLoading) =>
+              options.onPlayTTS(
+                options.text,
+                options.accent,
+                setLoading,
+                translationHighlighter?.applyProgress,
+              ),
           ),
         );
       }
@@ -453,6 +651,7 @@ export class FingertipPopover {
       const target = e.target as HTMLElement | null;
       if (target?.closest("button")) return;
       if (popover.classList.contains("fingertip-mode-sentence") && target?.closest(".popover-content")) return;
+      if (target?.closest(".popover-original.is-tts-playing")) return;
       isDragging = true;
       startX = e.clientX;
       startY = e.clientY;

@@ -36,7 +36,7 @@ export function renderNotesPanel(
   const aiSection = element(doc, "div", "pzn-card pzn-ai-step");
   new Setting(aiSection).setName("AI 翻译名称与使用说明").setHeading();
   aiSection.append(
-    element(doc, "p", "pzn-muted", "依据插件介绍与作者公开资料生成，复用「翻译服务」中的 AI 模型配置，不覆盖个人备注。"),
+    element(doc, "p", "pzn-muted", "依据插件介绍与作者公开资料生成，复用「AI引擎配置」中的 AI 模型配置，不覆盖个人备注。"),
   );
   const aiStatus = element(doc, "p", "pzn-result-status");
   aiStatus.setAttribute("role", "status");
@@ -136,7 +136,7 @@ export function refreshNotesPanel(
         (machineOnly
           ? `当前服务为「${activeServiceDef.name}」，仅支持界面汉化；如需生成插件简介请切回 AI 服务。`
           : !owner.isAIReady()
-            ? "尚未配置或验证 AI 服务，请先到「翻译服务」页签保存并测试。"
+            ? "尚未配置或验证 AI 服务，请先到「AI引擎配置」页签保存并测试。"
             : aiMissing === null
               ? "正在读取插件清单…"
               : aiMissing === 0

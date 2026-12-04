@@ -85,6 +85,33 @@
   color: var(--text-accent);
 }
 
+.fingertip-translation-popover button.fingertip-translation-tts .tts-icon-spinner {
+  display: none;
+}
+
+.fingertip-translation-popover button.fingertip-translation-tts.is-loading {
+  color: var(--text-accent);
+  cursor: progress;
+}
+
+.fingertip-translation-popover button.fingertip-translation-tts.is-loading .tts-icon-speaker {
+  display: none;
+}
+
+.fingertip-translation-popover button.fingertip-translation-tts.is-loading .tts-icon-spinner {
+  display: block;
+  animation: fingertip-tts-spin 0.75s linear infinite;
+}
+
+@keyframes fingertip-tts-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .fingertip-translation-popover .popover-content {
   display: flex;
   flex-direction: column;
@@ -236,6 +263,25 @@
   overflow: hidden;
   flex: 1;
   min-width: 0;
+}
+
+.fingertip-translation-popover .popover-original-clamped.is-tts-playing {
+  display: block;
+  -webkit-line-clamp: unset;
+  -webkit-box-orient: initial;
+  max-height: 112px;
+  overflow-y: auto;
+  padding-right: 4px;
+  cursor: default;
+}
+
+.fingertip-translation-popover .tts-token {
+  transition: color 0.12s ease;
+}
+
+.fingertip-translation-popover .popover-original .tts-token.is-tts-spoken,
+.fingertip-translation-popover .popover-translation .tts-token.is-tts-spoken {
+  color: var(--text-accent);
 }
 
 .fingertip-translation-popover.fingertip-mode-sentence .popover-content {

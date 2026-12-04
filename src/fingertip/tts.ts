@@ -14,18 +14,113 @@ import {
 
 const BING_TTS_MAX_CHARS = 140;
 
+export interface TtsTextChunk {
+  text: string;
+  start: number;
+  end: number;
+}
+
+export interface TtsProgressEvent {
+  phase: "start" | "progress" | "end";
+  charIndex: number;
+}
+
 export interface BingTtsOptions {
   ttsService?: FingertipTtsService;
   bingVoiceEnUs?: FingertipBingVoiceEnUs;
   bingVoiceEnGb?: FingertipBingVoiceEnGb;
   bingVoiceZh?: FingertipBingVoiceZh;
   ttsRate?: FingertipTtsRate;
+  onLoadingChange?: (loading: boolean) => void;
+  onProgress?: (event: TtsProgressEvent) => void;
 }
 
 let currentAudio: HTMLAudioElement | null = null;
 let currentObjectUrl: string | null = null;
 let lastSpeechWin: Window | undefined;
 let playbackSeq = 0;
+let activeLoadingDone: (() => void) | null = null;
+let activeProgressDone: (() => void) | null = null;
+let activeTickerStop: (() => void) | null = null;
+
+function clearLoadingState(): void {
+  const done = activeLoadingDone;
+  activeLoadingDone = null;
+  done?.();
+}
+
+function clearProgressState(): void {
+  const stopTicker = activeTickerStop;
+  activeTickerStop = null;
+  stopTicker?.();
+  const done = activeProgressDone;
+  activeProgressDone = null;
+  done?.();
+}
+
+interface ProgressController {
+  emitStart: () => void;
+  emitProgress: (charIndex: number) => void;
+  finish: () => void;
+}
+
+function beginProgressState(onProgress?: (event: TtsProgressEvent) => void): ProgressController {
+  clearProgressState();
+  if (!onProgress) {
+    return {
+      emitStart: () => {},
+      emitProgress: () => {},
+      finish: () => {},
+    };
+  }
+  let active = true;
+  let started = false;
+  const finish = () => {
+    if (!active) return;
+    active = false;
+    if (activeProgressDone === finish) {
+      activeProgressDone = null;
+    }
+    const stopTicker = activeTickerStop;
+    activeTickerStop = null;
+    stopTicker?.();
+    onProgress({ phase: "end", charIndex: 0 });
+  };
+  activeProgressDone = finish;
+  return {
+    emitStart: () => {
+      if (!active || started) return;
+      started = true;
+      onProgress({ phase: "start", charIndex: 0 });
+    },
+    emitProgress: (charIndex: number) => {
+      if (!active) return;
+      if (!started) {
+        started = true;
+        onProgress({ phase: "start", charIndex: 0 });
+      }
+      onProgress({ phase: "progress", charIndex });
+    },
+    finish,
+  };
+}
+
+function beginLoadingState(onLoadingChange?: (loading: boolean) => void): () => void {
+  clearLoadingState();
+  if (!onLoadingChange) return () => {};
+  let active = true;
+  const finish = () => {
+    if (!active) return;
+    active = false;
+    if (activeLoadingDone === finish) {
+      activeLoadingDone = null;
+    }
+    onLoadingChange(false);
+  };
+  activeLoadingDone = finish;
+  onLoadingChange(true);
+  return finish;
+}
 
 function resolveWin(targetWin?: Window): Window | undefined {
   if (targetWin) return targetWin;
@@ -77,61 +172,187 @@ export function rateToMultiplier(rate?: FingertipTtsRate): number {
 }
 
 /**
- * Splits long text on line breaks and natural punctuation boundaries into chunks safe for Bing /tfettts.
+ * Splits long text on line breaks and natural punctuation boundaries into chunks safe for Bing /tfettts,
+ * preserving each chunk's [start, end) character offsets in the original text.
  */
-export function splitTextForBingTts(text: string, maxChars = BING_TTS_MAX_CHARS): string[] {
-  const trimmed = text.trim();
-  if (!trimmed) return [];
-  if (trimmed.length <= maxChars) return [trimmed];
+export function splitTextForBingTtsWithOffsets(text: string, maxChars = BING_TTS_MAX_CHARS): TtsTextChunk[] {
+  const leadMatch = text.match(/^\s*/);
+  const trailMatch = text.match(/\s*$/);
+  const trimStart = leadMatch ? leadMatch[0].length : 0;
+  const trimEnd = text.length - (trailMatch ? trailMatch[0].length : 0);
+  if (trimStart >= trimEnd) return [];
 
-  const chunks: string[] = [];
-  const pushHard = (segment: string) => {
-    let rest = segment.trim();
-    while (rest.length > maxChars) {
-      let cut = rest.lastIndexOf(" ", maxChars);
+  const trimmed = text.slice(trimStart, trimEnd);
+  if (trimmed.length <= maxChars) {
+    return [{ text: trimmed, start: trimStart, end: trimEnd }];
+  }
+
+  const chunks: TtsTextChunk[] = [];
+  const pushHard = (segment: string, baseOffset: number) => {
+    let localStart = 0;
+    let localEnd = segment.length;
+    while (localStart < localEnd && /\s/.test(segment[localStart])) localStart++;
+    while (localEnd > localStart && /\s/.test(segment[localEnd - 1])) localEnd--;
+
+    while (localEnd - localStart > maxChars) {
+      const slice = segment.slice(localStart, localEnd);
+      let cut = slice.lastIndexOf(" ", maxChars);
       if (cut < Math.floor(maxChars * 0.5)) {
         cut = maxChars;
       }
-      const part = rest.slice(0, cut).trim();
-      if (part) chunks.push(part);
-      rest = rest.slice(cut).trim();
+      let partEnd = localStart + cut;
+      while (partEnd > localStart && /\s/.test(segment[partEnd - 1])) partEnd--;
+      if (partEnd > localStart) {
+        chunks.push({
+          text: segment.slice(localStart, partEnd),
+          start: baseOffset + localStart,
+          end: baseOffset + partEnd,
+        });
+      }
+      localStart = localStart + cut;
+      while (localStart < localEnd && /\s/.test(segment[localStart])) localStart++;
     }
-    if (rest) chunks.push(rest);
+    if (localEnd > localStart) {
+      chunks.push({
+        text: segment.slice(localStart, localEnd),
+        start: baseOffset + localStart,
+        end: baseOffset + localEnd,
+      });
+    }
   };
 
-  for (const rawLine of trimmed.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line) continue;
+  const lineRe = /[^\r\n]+/g;
+  let lineMatch: RegExpExecArray | null;
+  while ((lineMatch = lineRe.exec(text)) !== null) {
+    const rawLine = lineMatch[0];
+    const rawLineStart = lineMatch.index;
+    let lStart = 0;
+    let lEnd = rawLine.length;
+    while (lStart < lEnd && /\s/.test(rawLine[lStart])) lStart++;
+    while (lEnd > lStart && /\s/.test(rawLine[lEnd - 1])) lEnd--;
+    if (lStart >= lEnd) continue;
+
+    const line = rawLine.slice(lStart, lEnd);
+    const lineAbsStart = rawLineStart + lStart;
     if (line.length <= maxChars) {
-      chunks.push(line);
+      chunks.push({ text: line, start: lineAbsStart, end: rawLineStart + lEnd });
       continue;
     }
-    const pieces = line.match(/[^.!?。！？;；,，:：]+[.!?。！？;；,，:：]?/g) ?? [line];
-    let current = "";
-    for (const rawPiece of pieces) {
-      const piece = rawPiece.trim();
-      if (!piece) continue;
-      if (piece.length > maxChars) {
-        if (current) {
-          chunks.push(current);
-          current = "";
-        }
-        pushHard(piece);
-        continue;
-      }
-      const sep = current && /[A-Za-z0-9]$/.test(current) && /^[A-Za-z0-9]/.test(piece) ? " " : "";
-      const candidate = current ? `${current}${sep}${piece}` : piece;
-      if (candidate.length <= maxChars) {
-        current = candidate;
-      } else {
-        chunks.push(current);
-        current = piece;
+
+    const pieceRe = /[^.!?。！？;；,，:：]+[.!?。！？;；,，:：]?/g;
+    const rawPieces: Array<{ text: string; start: number; end: number }> = [];
+    let pm: RegExpExecArray | null;
+    while ((pm = pieceRe.exec(line)) !== null) {
+      const rp = pm[0];
+      let pStart = 0;
+      let pEnd = rp.length;
+      while (pStart < pEnd && /\s/.test(rp[pStart])) pStart++;
+      while (pEnd > pStart && /\s/.test(rp[pEnd - 1])) pEnd--;
+      if (pEnd > pStart) {
+        rawPieces.push({
+          text: rp.slice(pStart, pEnd),
+          start: lineAbsStart + pm.index + pStart,
+          end: lineAbsStart + pm.index + pEnd,
+        });
       }
     }
-    if (current) chunks.push(current);
+    if (rawPieces.length === 0) {
+      rawPieces.push({ text: line, start: lineAbsStart, end: rawLineStart + lEnd });
+    }
+
+    let current = "";
+    let currentStart = 0;
+    let currentEnd = 0;
+    for (const piece of rawPieces) {
+      if (piece.text.length > maxChars) {
+        if (current) {
+          chunks.push({ text: current, start: currentStart, end: currentEnd });
+          current = "";
+        }
+        pushHard(piece.text, piece.start);
+        continue;
+      }
+      const sep = current && /[A-Za-z0-9]$/.test(current) && /^[A-Za-z0-9]/.test(piece.text) ? " " : "";
+      const candidate = current ? `${current}${sep}${piece.text}` : piece.text;
+      if (candidate.length <= maxChars) {
+        if (!current) {
+          currentStart = piece.start;
+        }
+        current = candidate;
+        currentEnd = piece.end;
+      } else {
+        chunks.push({ text: current, start: currentStart, end: currentEnd });
+        current = piece.text;
+        currentStart = piece.start;
+        currentEnd = piece.end;
+      }
+    }
+    if (current) {
+      chunks.push({ text: current, start: currentStart, end: currentEnd });
+    }
   }
 
   return chunks;
+}
+
+/**
+ * Splits long text on line breaks and natural punctuation boundaries into chunks safe for Bing /tfettts.
+ */
+export function splitTextForBingTts(text: string, maxChars = BING_TTS_MAX_CHARS): string[] {
+  return splitTextForBingTtsWithOffsets(text, maxChars).map((chunk) => chunk.text);
+}
+
+function getCharSpeakWeight(ch: string): number {
+  if (/\s/.test(ch)) return 0.15;
+  if (/[.!?。！？]/.test(ch)) return 3.2;
+  if (/[,;:，；、：]/.test(ch)) return 2.0;
+  if (/[0-9]/.test(ch)) return 1.8;
+  if (/[\u3400-\u9fff\uf900-\ufaff]/.test(ch)) return 2.2;
+  if (/[A-Za-z]/.test(ch)) return 1.0;
+  return 0.4;
+}
+
+/**
+ * Estimates the cumulative spoken character index within a TTS chunk given playback ratio in [0, 1],
+ * aligning Latin/numeric words to word boundaries so words highlight cleanly as whole units.
+ */
+export function estimateCharIndexInChunk(chunkText: string, ratio: number): number {
+  if (!chunkText || ratio <= 0) return 0;
+  if (ratio >= 1) return chunkText.length;
+
+  let totalWeight = 0;
+  const weights = new Array<number>(chunkText.length);
+  for (let i = 0; i < chunkText.length; i++) {
+    const w = getCharSpeakWeight(chunkText[i]);
+    weights[i] = w;
+    totalWeight += w;
+  }
+  if (totalWeight <= 0) return chunkText.length;
+
+  const target = ratio * totalWeight;
+  let cum = 0;
+  let idx = chunkText.length;
+  for (let i = 0; i < chunkText.length; i++) {
+    cum += weights[i];
+    if (cum >= target) {
+      idx = i + 1;
+      break;
+    }
+  }
+
+  if (idx < chunkText.length && /[A-Za-z0-9]/.test(chunkText[idx - 1])) {
+    while (idx < chunkText.length && /[A-Za-z0-9]/.test(chunkText[idx])) {
+      idx++;
+    }
+    if (idx + 1 < chunkText.length && /['’-]/.test(chunkText[idx]) && /[A-Za-z0-9]/.test(chunkText[idx + 1])) {
+      idx++;
+      while (idx < chunkText.length && /[A-Za-z0-9]/.test(chunkText[idx])) {
+        idx++;
+      }
+    }
+  }
+
+  return Math.min(chunkText.length, idx);
 }
 
 /**
@@ -223,6 +444,7 @@ export function speakWithBrowser(
   accent: FingertipAccent = "us",
   targetWin?: Window,
   rate?: FingertipTtsRate,
+  onProgress?: (event: TtsProgressEvent) => void,
 ): void {
   stopSpeech(targetWin);
   stopAudio();
@@ -238,10 +460,21 @@ export function speakWithBrowser(
   }
 
   lastSpeechWin = win;
+  const progress = beginProgressState(onProgress);
   const utterance = new Utterance(text);
   utterance.lang = hasCjk(text) ? "zh-CN" : accent === "uk" ? "en-GB" : "en-US";
   utterance.rate = rate ? rateToMultiplier(rate) : 0.9;
   utterance.pitch = 1;
+  if (onProgress) {
+    utterance.onstart = () => progress.emitStart();
+    utterance.onboundary = (event: SpeechSynthesisEvent) => {
+      const charIndex = typeof event.charIndex === "number" ? event.charIndex : 0;
+      const charLength = typeof event.charLength === "number" && event.charLength > 0 ? event.charLength : 1;
+      progress.emitProgress(Math.min(text.length, charIndex + charLength));
+    };
+    utterance.onend = () => progress.finish();
+    utterance.onerror = () => progress.finish();
+  }
   synthesis.speak(utterance);
 }
 
@@ -252,6 +485,9 @@ function playAudioSource(
   AudioCtor: typeof Audio,
   src: string,
   seq: number,
+  onStarted?: () => void,
+  win?: Window,
+  onAudioProgress?: (ratio: number) => void,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     if (seq !== playbackSeq) {
@@ -263,9 +499,60 @@ function playAudioSource(
     currentAudio = audio;
 
     let settled = false;
+    let tickerStarted = false;
+    let rafId: number | null = null;
+    let intervalId: ReturnType<typeof setInterval> | null = null;
+
+    const stopTicker = () => {
+      if (rafId !== null) {
+        win?.cancelAnimationFrame?.(rafId);
+        rafId = null;
+      }
+      if (intervalId !== null) {
+        clearInterval(intervalId);
+        intervalId = null;
+      }
+      if (activeTickerStop === stopTicker) {
+        activeTickerStop = null;
+      }
+    };
+
+    const tick = () => {
+      if (settled || seq !== playbackSeq || currentAudio !== audio) {
+        stopTicker();
+        return;
+      }
+      const duration = audio.duration;
+      if (Number.isFinite(duration) && duration > 0) {
+        const ratio = Math.min(1, Math.max(0, audio.currentTime / duration));
+        onAudioProgress?.(ratio);
+      }
+      if (typeof win?.requestAnimationFrame === "function") {
+        rafId = win.requestAnimationFrame(tick);
+      }
+    };
+
+    const startTicker = () => {
+      if (tickerStarted || !onAudioProgress || settled || seq !== playbackSeq) return;
+      tickerStarted = true;
+      activeTickerStop = stopTicker;
+      if (typeof win?.requestAnimationFrame === "function") {
+        rafId = win.requestAnimationFrame(tick);
+      } else {
+        intervalId = setInterval(tick, 50);
+      }
+    };
+
+    const handleStarted = () => {
+      onStarted?.();
+      startTicker();
+    };
+
     const finish = (err?: unknown) => {
       if (settled) return;
       settled = true;
+      stopTicker();
+      audio.onplaying = null;
       audio.onended = null;
       audio.onerror = null;
       if (currentAudio === audio) {
@@ -275,11 +562,12 @@ function playAudioSource(
       else resolve();
     };
 
+    audio.onplaying = handleStarted;
     audio.onended = () => finish();
     audio.onerror = () => finish(new Error("Audio playback error"));
 
     try {
-      Promise.resolve(audio.play()).catch(finish);
+      Promise.resolve(audio.play()).then(handleStarted, finish);
     } catch (err) {
       finish(err);
     }
@@ -311,49 +599,84 @@ export async function speakWithBingNeural(
     (typeof URL !== "undefined" ? URL : undefined);
 
   if (!AudioCtor || !BlobCtor || typeof urlApi?.createObjectURL !== "function") {
-    speakWithBrowser(text, accent, targetWin, options?.ttsRate);
+    speakWithBrowser(text, accent, targetWin, options?.ttsRate, options?.onProgress);
     return false;
   }
 
-  const chunks = splitTextForBingTts(text);
+  const chunks = splitTextForBingTtsWithOffsets(text);
   if (chunks.length === 0) return false;
 
   const { lang, voice } = resolveBingVoice(text, accent, options);
   const rate = options?.ttsRate ?? FINGERTIP_DEFAULTS.ttsRate;
+  const finishLoading = beginLoadingState(options?.onLoadingChange);
+  const progress = beginProgressState(options?.onProgress);
+  let fellBackToBrowser = false;
 
-  for (let i = 0; i < chunks.length; i++) {
-    if (seq !== playbackSeq) return false;
-    try {
-      const buffer = await fetchBingTtsAudio(chunks[i], { lang, voice, rate });
+  try {
+    for (let i = 0; i < chunks.length; i++) {
       if (seq !== playbackSeq) return false;
-
-      const blob = new BlobCtor([buffer], { type: "audio/mpeg" });
-      const objectUrl = urlApi.createObjectURL(blob);
-      currentObjectUrl = objectUrl;
-
+      const chunk = chunks[i];
       try {
-        await playAudioSource(AudioCtor, objectUrl, seq);
-      } finally {
-        if (currentObjectUrl === objectUrl) {
-          revokeCurrentUrl(targetWin);
-        } else {
-          try {
-            urlApi.revokeObjectURL?.(objectUrl);
-          } catch {
-            // Ignore cleanup errors.
+        const buffer = await fetchBingTtsAudio(chunk.text, { lang, voice, rate });
+        if (seq !== playbackSeq) return false;
+
+        const blob = new BlobCtor([buffer], { type: "audio/mpeg" });
+        const objectUrl = urlApi.createObjectURL(blob);
+        currentObjectUrl = objectUrl;
+
+        try {
+          await playAudioSource(
+            AudioCtor,
+            objectUrl,
+            seq,
+            () => {
+              finishLoading();
+              progress.emitStart();
+              if (i === 0) {
+                progress.emitProgress(chunk.start);
+              }
+            },
+            win,
+            options?.onProgress
+              ? (ratio) => {
+                  const localIdx = estimateCharIndexInChunk(chunk.text, ratio);
+                  progress.emitProgress(Math.min(chunk.end, chunk.start + localIdx));
+                }
+              : undefined,
+          );
+          if (seq === playbackSeq) {
+            progress.emitProgress(chunk.end);
+          }
+        } finally {
+          if (currentObjectUrl === objectUrl) {
+            revokeCurrentUrl(targetWin);
+          } else {
+            try {
+              urlApi.revokeObjectURL?.(objectUrl);
+            } catch {
+              // Ignore cleanup errors.
+            }
           }
         }
+      } catch {
+        finishLoading();
+        if (seq !== playbackSeq) return false;
+        if (i === 0) {
+          progress.finish();
+          fellBackToBrowser = true;
+          speakWithBrowser(text, accent, targetWin, options?.ttsRate, options?.onProgress);
+        }
+        return false;
       }
-    } catch {
-      if (seq !== playbackSeq) return false;
-      if (i === 0) {
-        speakWithBrowser(text, accent, targetWin, options?.ttsRate);
-      }
-      return false;
+    }
+
+    return seq === playbackSeq;
+  } finally {
+    finishLoading();
+    if (!fellBackToBrowser) {
+      progress.finish();
     }
   }
-
-  return seq === playbackSeq;
 }
 
 /**
@@ -367,7 +690,7 @@ export function speakSmart(
 ): void {
   const service = options?.ttsService ?? "youdao";
   if (service === "browser") {
-    speakWithBrowser(word, accent, targetWin, options?.ttsRate);
+    speakWithBrowser(word, accent, targetWin, options?.ttsRate, options?.onProgress);
     return;
   }
   if (service === "bing") {
@@ -378,7 +701,7 @@ export function speakSmart(
   const trimmed = word.trim();
   const useYoudaoWord = !hasCjk(trimmed) && classifyLookupText(trimmed) === "word" && trimmed.length <= 36;
   if (!useYoudaoWord) {
-    void speakWithBingNeural(trimmed, accent, targetWin, options);
+    void speakWithBingNeural(word, accent, targetWin, options);
     return;
   }
 
@@ -390,21 +713,27 @@ export function speakSmart(
     (resolveWin(targetWin) as (Window & { Audio?: typeof Audio }) | undefined)?.Audio ??
     (typeof Audio !== "undefined" ? Audio : undefined);
   if (!AudioCtor) {
-    speakWithBrowser(word, accent, targetWin, options?.ttsRate);
+    speakWithBrowser(word, accent, targetWin, options?.ttsRate, options?.onProgress);
     return;
   }
 
+  const finishLoading = beginLoadingState(options?.onLoadingChange);
   const audio = new AudioCtor();
   audio.src = getYoudaoAudioUrl(trimmed, accent);
   currentAudio = audio;
 
   const fallback = () => {
-    if (seq !== playbackSeq || currentAudio !== audio) return;
+    if (seq !== playbackSeq || currentAudio !== audio) {
+      finishLoading();
+      return;
+    }
     currentAudio = null;
     void speakWithBingNeural(trimmed, accent, targetWin, options);
   };
 
+  audio.onplaying = () => finishLoading();
   audio.onended = () => {
+    finishLoading();
     if (currentAudio === audio) {
       currentAudio = null;
     }
@@ -412,7 +741,7 @@ export function speakSmart(
   audio.onerror = fallback;
 
   try {
-    Promise.resolve(audio.play()).catch(fallback);
+    Promise.resolve(audio.play()).then(() => finishLoading(), fallback);
   } catch {
     fallback();
   }
@@ -434,6 +763,7 @@ export function speakWithYoudao(
  * Cancels Web Speech API playback on the target or last active window.
  */
 export function stopSpeech(targetWin?: Window): void {
+  clearProgressState();
   const targets = new Set<Window>();
   const resolved = resolveWin(targetWin);
   if (resolved) targets.add(resolved);
@@ -455,9 +785,12 @@ export function stopSpeech(targetWin?: Window): void {
  */
 export function stopAudio(): void {
   playbackSeq++;
+  clearLoadingState();
+  clearProgressState();
   if (currentAudio) {
     const audio = currentAudio;
     currentAudio = null;
+    audio.onplaying = null;
     audio.onended = null;
     audio.onerror = null;
     try {

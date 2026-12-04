@@ -136,7 +136,7 @@ export class ChineseNotesSettings extends PluginSettingTab {
     };
 
     const header = element(doc, "header", "pzn-header");
-    const heading = new Setting(header).setName("翻译服务").setHeading();
+    const heading = new Setting(header).setName("AI引擎配置").setHeading();
     heading.settingEl.classList.add("pzn-title");
     const listButton = button(header, "查看插件列表 ↗", () => this.owner.openPluginList(), "pzn-text-button");
     const summary = element(doc, "p", "pzn-overview", "");
@@ -147,11 +147,11 @@ export class ChineseNotesSettings extends PluginSettingTab {
     const panels = {} as Record<SettingsMode, HTMLElement>;
     const tabButtons = {} as Record<SettingsMode, HTMLButtonElement>;
     const modes: Array<[SettingsMode, string]> = [
-      ["service", "翻译服务"],
-      ["ui", "界面汉化"],
-      ["notes", "插件简介"],
-      ["fingertip", "划词翻译"],
-      ["window", "设置窗口"],
+      ["service", "AI引擎配置"],
+      ["ui", "插件界面汉化"],
+      ["notes", "插件译注"],
+      ["fingertip", "划词查译"],
+      ["window", "设置窗口布局"],
     ];
 
     for (const [index, [mode, title]] of modes.entries()) {
@@ -249,11 +249,11 @@ export class ChineseNotesSettings extends PluginSettingTab {
     }
 
     const titles: Record<SettingsMode, string> = {
-      service: "翻译服务",
-      ui: "界面汉化",
-      notes: "插件简介",
-      fingertip: "划词翻译",
-      window: "设置窗口",
+      service: "AI引擎配置",
+      ui: "插件界面汉化",
+      notes: "插件译注",
+      fingertip: "划词查译",
+      window: "设置窗口布局",
     };
     const overviews: Record<SettingsMode, string> = {
       service: "统一配置 AI 与机器翻译服务。AI 服务同时用于界面汉化与插件简介生成，DeepL / DeepLX 仅用于界面汉化。",
@@ -283,7 +283,7 @@ export class ChineseNotesSettings extends PluginSettingTab {
     this.refreshUI();
     try {
       if (mode === "ai" && !this.owner.isAIReady()) {
-        throw new Error("尚未配置或验证 AI 服务，请先在「翻译服务」保存并测试。");
+        throw new Error("尚未配置或验证 AI 服务，请先在「AI引擎配置」保存并测试。");
       }
       const result = await this.owner.generateBatch(mode, () => this.refreshUI());
       this.messages[mode] = `已处理 ${result.done} 个插件的名称与用途说明。`;
