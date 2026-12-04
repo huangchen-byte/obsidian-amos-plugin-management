@@ -1,11 +1,17 @@
 import { Notice, Setting } from "obsidian";
 import type {
   FingertipAccent,
+  FingertipBingVoiceEnGb,
+  FingertipBingVoiceEnUs,
+  FingertipBingVoiceZh,
   FingertipConfig,
   FingertipPhoneticMode,
+  FingertipSentenceEngine,
   FingertipTriggerMode,
+  FingertipTtsRate,
   FingertipTtsService,
 } from "../fingertip";
+import { SERVICES } from "../services";
 import { element } from "../shared/dom";
 import type { SettingsPanelContext } from "./types";
 
@@ -67,7 +73,7 @@ export function renderFingertipPanel(panel: HTMLElement, ctx: SettingsPanelConte
     }
 
     statusHost.replaceChildren();
-    const baseDesc = "按住 Ctrl 或直接划选文本调用有道词典查词与发音。";
+    const baseDesc = "划选单词调用有道词典查词与发音，划选句子或段落自动调用整句翻译。";
     new Setting(statusHost)
       .setName("启用划词翻译")
       .setDesc(p.fingertip.importedLegacy ? `${baseDesc}（已自动导入原 fingertip-translation 设置）` : baseDesc)
@@ -92,6 +98,38 @@ export function renderFingertipPanel(panel: HTMLElement, ctx: SettingsPanelConte
           .setDisabled(conflict)
           .onChange((value) => {
             void updateConfig({ triggerMode: value as FingertipTriggerMode });
+          }),
+      );
+
+    const activeService = SERVICES[p.data.settings.provider];
+    const activeServiceReady =
+      activeService.kind === "ai"
+        ? p.isAIReady()
+        : p.data.settings.provider === "deepl"
+          ? Boolean(p.data.settings.secretId)
+          : Boolean(p.data.settings.endpoint.trim());
+    const sentenceEngineDesc =
+      cfg.sentenceEngine === "service"
+        ? activeServiceReady
+          ? `当前服务：${activeService.name}（已就绪）；若调用失败将自动回退免费网页源。`
+          : `当前服务：${activeService.name}（尚未配置就绪，将自动回退免费网页源；可前往「翻译服务」配置）。`
+        : "自动模式：500 字内中英句优先走有道整句，超长段落或外语自动回退微软 / 腾讯。";
+
+    new Setting(lookupSection.body)
+      .setName("句子翻译源")
+      .setDesc(sentenceEngineDesc)
+      .addDropdown((d) =>
+        d
+          .addOption("auto", "自动（有道优先，自动回退）")
+          .addOption("youdao", "有道翻译（免费，国内直连）")
+          .addOption("microsoft", "微软翻译（Bing 免费）")
+          .addOption("tencent", "腾讯交互翻译（免费）")
+          .addOption("google", "Google 翻译（免费，需代理）")
+          .addOption("service", "复用插件「翻译服务」")
+          .setValue(cfg.sentenceEngine)
+          .setDisabled(conflict)
+          .onChange((value) => {
+            void updateConfig({ sentenceEngine: value as FingertipSentenceEngine });
           }),
       );
 
@@ -136,11 +174,12 @@ export function renderFingertipPanel(panel: HTMLElement, ctx: SettingsPanelConte
     ttsSection.body.replaceChildren();
     new Setting(ttsSection.body)
       .setName("发音来源")
-      .setDesc("选择发音服务")
+      .setDesc("智能模式：英文单词秒播有道，长句和中文自动切换微软在线神经语音，离线兜底本机 TTS。")
       .addDropdown((d) =>
         d
-          .addOption("youdao", "有道音频（推荐，失败回退浏览器 TTS）")
-          .addOption("browser", "浏览器 TTS")
+          .addOption("youdao", "智能（单词有道 + 句子微软神经语音）")
+          .addOption("bing", "微软在线神经语音（词句统一）")
+          .addOption("browser", "本机系统 TTS（离线）")
           .setValue(cfg.ttsService)
           .setDisabled(conflict)
           .onChange((value) => {
@@ -150,7 +189,7 @@ export function renderFingertipPanel(panel: HTMLElement, ctx: SettingsPanelConte
 
     new Setting(ttsSection.body)
       .setName("自动发音")
-      .setDesc("翻译成功后自动播放发音")
+      .setDesc("单词翻译成功后自动播放发音，长句需手动点击朗读")
       .addToggle((t) =>
         t
           .setValue(cfg.autoPlayTTS)
@@ -162,7 +201,7 @@ export function renderFingertipPanel(panel: HTMLElement, ctx: SettingsPanelConte
 
     new Setting(ttsSection.body)
       .setName("发音口音")
-      .setDesc("选择发音的默认口音")
+      .setDesc("选择英文发音的默认口音")
       .addDropdown((d) =>
         d
           .addOption("us", "美式英语 (US)")
@@ -171,6 +210,104 @@ export function renderFingertipPanel(panel: HTMLElement, ctx: SettingsPanelConte
           .setDisabled(conflict)
           .onChange((value) => {
             void updateConfig({ accent: value as FingertipAccent });
+          }),
+      );
+
+    const neuralDisabled = conflict || cfg.ttsService === "browser";
+    const previewWin = doc.defaultView ?? undefined;
+
+    new Setting(ttsSection.body)
+      .setName("美式神经音色")
+      .setDesc("选择美式英文句子朗读音色")
+      .addDropdown((d) =>
+        d
+          .addOption("en-US-AriaNeural", "Aria（女声 · 推荐）")
+          .addOption("en-US-JennyNeural", "Jenny（女声 · 温和）")
+          .addOption("en-US-GuyNeural", "Guy（男声 · 沉稳）")
+          .setValue(cfg.bingVoiceEnUs)
+          .setDisabled(neuralDisabled)
+          .onChange((value) => {
+            void updateConfig({ bingVoiceEnUs: value as FingertipBingVoiceEnUs });
+          }),
+      )
+      .addButton((b) =>
+        b
+          .setButtonText("试听")
+          .setDisabled(neuralDisabled)
+          .onClick(() => {
+            p.fingertip.playTTS(
+              "Modular routing separates word lookups from sentence translation.",
+              "us",
+              previewWin,
+            );
+          }),
+      );
+
+    new Setting(ttsSection.body)
+      .setName("英式神经音色")
+      .setDesc("选择英式英文句子朗读音色")
+      .addDropdown((d) =>
+        d
+          .addOption("en-GB-SoniaNeural", "Sonia（女声 · 推荐）")
+          .addOption("en-GB-RyanNeural", "Ryan（男声 · 沉稳）")
+          .setValue(cfg.bingVoiceEnGb)
+          .setDisabled(neuralDisabled)
+          .onChange((value) => {
+            void updateConfig({ bingVoiceEnGb: value as FingertipBingVoiceEnGb });
+          }),
+      )
+      .addButton((b) =>
+        b
+          .setButtonText("试听")
+          .setDisabled(neuralDisabled)
+          .onClick(() => {
+            p.fingertip.playTTS(
+              "Modular routing separates word lookups from sentence translation.",
+              "uk",
+              previewWin,
+            );
+          }),
+      );
+
+    new Setting(ttsSection.body)
+      .setName("中文神经音色")
+      .setDesc("选择中文与中英混写句子朗读音色")
+      .addDropdown((d) =>
+        d
+          .addOption("zh-CN-XiaoxiaoNeural", "晓晓（女声 · 推荐）")
+          .addOption("zh-CN-YunxiNeural", "云希（男声 · 自然）")
+          .addOption("zh-CN-XiaoyiNeural", "晓伊（女声 · 活泼）")
+          .addOption("zh-CN-YunyangNeural", "云扬（男声 · 播音）")
+          .addOption("zh-CN-XiaochenNeural", "晓辰（女声 · 亲切）")
+          .setValue(cfg.bingVoiceZh)
+          .setDisabled(neuralDisabled)
+          .onChange((value) => {
+            void updateConfig({ bingVoiceZh: value as FingertipBingVoiceZh });
+          }),
+      )
+      .addButton((b) =>
+        b
+          .setButtonText("试听")
+          .setDisabled(neuralDisabled)
+          .onClick(() => {
+            p.fingertip.playTTS("我明天有个 design review，需要把新的翻译路由方案讲清楚。", "us", previewWin);
+          }),
+      );
+
+    new Setting(ttsSection.body)
+      .setName("朗读语速")
+      .setDesc("调整神经语音与本机 TTS 的朗读速度")
+      .addDropdown((d) =>
+        d
+          .addOption("-20%", "0.8x（较慢）")
+          .addOption("-10%", "0.9x（偏慢）")
+          .addOption("+0%", "1.0x（正常）")
+          .addOption("+10%", "1.1x（偏快）")
+          .addOption("+20%", "1.2x（较快）")
+          .setValue(cfg.ttsRate)
+          .setDisabled(conflict)
+          .onChange((value) => {
+            void updateConfig({ ttsRate: value as FingertipTtsRate });
           }),
       );
   };

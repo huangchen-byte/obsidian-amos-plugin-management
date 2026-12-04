@@ -19,6 +19,7 @@ import {
   SERVICES,
   assertOriginKeySafe,
   checkedSettings,
+  resolveApiKey,
   type ServiceId,
   type ServiceProfile,
 } from "./services";
@@ -102,6 +103,20 @@ export default class PluginChineseNotes extends Plugin implements TranslatorHost
         isStopped: () => this.stopped,
         getFingertipConfig: () => this.data.fingertip,
         saveFingertipConfig: (patch) => this.saveFingertipConfig(patch),
+        getActiveServiceContext: () => {
+          const { id, profile } = this.getActiveService();
+          try {
+            const apiKey = resolveApiKey(id, profile, this.app.secretStorage, true);
+            return { id, profile, apiKey };
+          } catch (err) {
+            return {
+              id,
+              profile,
+              apiKey: "",
+              configError: err instanceof Error ? err.message : String(err),
+            };
+          }
+        },
       });
     }
     if (!this.notes) {

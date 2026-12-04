@@ -5,6 +5,9 @@ const SPEAKER_ICON_PATH =
   "M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z";
 
 export interface FingertipPopoverOptions {
+  mode?: "word" | "sentence";
+  direction?: "en2zh" | "zh2en";
+  loading?: boolean;
   text: string;
   originalText?: string;
   speakLang?: string;
@@ -13,6 +16,8 @@ export interface FingertipPopoverOptions {
   phoneticMode: FingertipPhoneticMode;
   showCategory: boolean;
   hasError?: boolean;
+  engineLabel?: string;
+  isFallback?: boolean;
   x: number;
   y: number;
   meanings?: YoudaoMeaning[];
@@ -20,6 +25,7 @@ export interface FingertipPopoverOptions {
   categories?: string[];
   phoneticSource?: "plus" | "webpage";
   onPlayTTS: (word: string, accent: FingertipAccent) => void;
+  onCopy?: (text: string) => Promise<void> | void;
 }
 
 /**
@@ -54,6 +60,32 @@ function createSpeakerIcon(doc: Document, size: number): SVGElement {
   const path = doc.createElementNS("http://www.w3.org/2000/svg", "path");
   path.setAttribute("d", SPEAKER_ICON_PATH);
   svg.appendChild(path);
+  return svg;
+}
+
+function createCopyIcon(doc: Document): SVGElement {
+  const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", "13");
+  svg.setAttribute("height", "13");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+
+  const rect = doc.createElementNS("http://www.w3.org/2000/svg", "rect");
+  rect.setAttribute("x", "9");
+  rect.setAttribute("y", "9");
+  rect.setAttribute("width", "13");
+  rect.setAttribute("height", "13");
+  rect.setAttribute("rx", "2");
+  rect.setAttribute("ry", "2");
+
+  const path = doc.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", "M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1");
+
+  svg.append(rect, path);
   return svg;
 }
 
@@ -129,15 +161,23 @@ export class FingertipPopover {
     this.hide();
 
     const win = doc.defaultView ?? window;
+    const isSentence = options.mode === "sentence";
+    const isLoading = Boolean(options.loading);
     const popover = doc.createElement("div");
     popover.className = "fingertip-translation-popover";
     popover.dataset.baIgnore = "";
+    if (isSentence) {
+      popover.classList.add("fingertip-mode-sentence");
+    }
+    if (isLoading) {
+      popover.classList.add("fingertip-translation-loading");
+    }
     if (options.hasError) {
       popover.classList.add("fingertip-translation-error");
     }
 
     const phoneticEntries: Array<{ accent: FingertipAccent; text: string }> = [];
-    if (options.showPhonetic && options.phonetics) {
+    if (!isLoading && !isSentence && options.showPhonetic && options.phonetics) {
       if (options.phoneticMode === "both") {
         if (options.phonetics.us) phoneticEntries.push({ accent: "us", text: options.phonetics.us });
         if (options.phonetics.uk) phoneticEntries.push({ accent: "uk", text: options.phonetics.uk });
@@ -151,12 +191,15 @@ export class FingertipPopover {
     headerDiv.className = "popover-header";
     if (options.originalText) {
       const originalDiv = doc.createElement("div");
-      originalDiv.className = "popover-original";
+      originalDiv.className = isSentence ? "popover-original popover-original-clamped" : "popover-original";
       originalDiv.textContent = options.originalText;
+      if (isSentence) {
+        originalDiv.title = options.originalText;
+      }
       headerDiv.appendChild(originalDiv);
     }
 
-    if (options.originalText && options.speakLang && phoneticEntries.length === 0) {
+    if (!isLoading && options.originalText && options.speakLang && phoneticEntries.length === 0) {
       headerDiv.appendChild(
         createTtsButton(doc, "fingertip-translation-tts", 16, "点击发音", () =>
           options.onPlayTTS(options.originalText!, options.accent),
@@ -165,7 +208,7 @@ export class FingertipPopover {
     }
     popover.appendChild(headerDiv);
 
-    if (phoneticEntries.length > 0 && options.originalText) {
+    if (!isLoading && !isSentence && phoneticEntries.length > 0 && options.originalText) {
       const phoneticDiv = doc.createElement("div");
       phoneticDiv.className = "popover-phonetic";
       if (options.phoneticMode === "both") {
@@ -200,7 +243,7 @@ export class FingertipPopover {
       popover.appendChild(phoneticDiv);
     }
 
-    if (options.showCategory && options.categories && options.categories.length > 0) {
+    if (!isLoading && !isSentence && options.showCategory && options.categories && options.categories.length > 0) {
       const categoryDiv = doc.createElement("div");
       categoryDiv.className = "popover-categories";
       for (const cat of options.categories) {
@@ -215,7 +258,16 @@ export class FingertipPopover {
 
     const contentDiv = doc.createElement("div");
     contentDiv.className = "popover-content";
-    if (options.meanings && options.meanings.length > 0) {
+    if (isLoading) {
+      const loadingDiv = doc.createElement("div");
+      loadingDiv.className = "popover-loading";
+      const dot = doc.createElement("span");
+      dot.className = "popover-loading-dot";
+      const label = doc.createElement("span");
+      label.textContent = options.text || "翻译中…";
+      loadingDiv.append(dot, label);
+      contentDiv.appendChild(loadingDiv);
+    } else if (options.meanings && options.meanings.length > 0) {
       for (const m of options.meanings) {
         const transDiv = doc.createElement("div");
         transDiv.className = "popover-translation";
@@ -230,6 +282,15 @@ export class FingertipPopover {
         }
         contentDiv.appendChild(transDiv);
       }
+    } else if (isSentence) {
+      for (const line of options.text.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        const transDiv = doc.createElement("div");
+        transDiv.className = "popover-translation";
+        transDiv.textContent = trimmed;
+        contentDiv.appendChild(transDiv);
+      }
     } else {
       for (const trans of options.text.split(/\s{2,}/)) {
         const transDiv = doc.createElement("div");
@@ -239,6 +300,72 @@ export class FingertipPopover {
       }
     }
     popover.appendChild(contentDiv);
+
+    if (!isLoading && isSentence && !options.hasError && options.text) {
+      const footerDiv = doc.createElement("div");
+      footerDiv.className = "popover-footer";
+
+      const engineTag = doc.createElement("span");
+      engineTag.className = options.isFallback ? "popover-engine-tag is-fallback" : "popover-engine-tag";
+      engineTag.textContent = options.engineLabel || "整句翻译";
+
+      const copyBtn = doc.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "popover-copy-btn";
+      copyBtn.title = "复制译文";
+      const copyLabel = doc.createElement("span");
+      copyLabel.textContent = "复制";
+      copyBtn.append(createCopyIcon(doc), copyLabel);
+
+      let copyResetTimer: number | null = null;
+      this.cleanups.push(() => {
+        if (copyResetTimer !== null) {
+          win.clearTimeout(copyResetTimer);
+          copyResetTimer = null;
+        }
+      });
+
+      copyBtn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        try {
+          if (options.onCopy) {
+            await options.onCopy(options.text);
+          } else if (win.navigator?.clipboard?.writeText) {
+            await win.navigator.clipboard.writeText(options.text);
+          }
+        } catch {
+          // Clipboard permissions may fail in restricted contexts; still give non-blocking UI feedback.
+        }
+        copyBtn.classList.add("is-copied");
+        copyLabel.textContent = "已复制";
+        if (copyResetTimer !== null) {
+          win.clearTimeout(copyResetTimer);
+        }
+        copyResetTimer = win.setTimeout(() => {
+          copyResetTimer = null;
+          copyBtn.classList.remove("is-copied");
+          copyLabel.textContent = "复制";
+        }, 1500);
+      });
+
+      const actionsDiv = doc.createElement("div");
+      actionsDiv.className = "popover-footer-actions";
+      if (options.direction === "zh2en") {
+        actionsDiv.appendChild(
+          createTtsButton(
+            doc,
+            "fingertip-translation-tts popover-translation-tts",
+            14,
+            "点击朗读英文译文",
+            () => options.onPlayTTS(options.text, options.accent),
+          ),
+        );
+      }
+      actionsDiv.appendChild(copyBtn);
+
+      footerDiv.append(engineTag, actionsDiv);
+      popover.appendChild(footerDiv);
+    }
 
     doc.body.appendChild(popover);
     this.popover = popover;
@@ -325,6 +452,7 @@ export class FingertipPopover {
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as HTMLElement | null;
       if (target?.closest("button")) return;
+      if (popover.classList.contains("fingertip-mode-sentence") && target?.closest(".popover-content")) return;
       isDragging = true;
       startX = e.clientX;
       startY = e.clientY;

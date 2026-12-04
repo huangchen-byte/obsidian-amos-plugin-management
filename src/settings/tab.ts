@@ -259,7 +259,7 @@ export class ChineseNotesSettings extends PluginSettingTab {
       service: "统一配置 AI 与机器翻译服务。AI 服务同时用于界面汉化与插件简介生成，DeepL / DeepLX 仅用于界面汉化。",
       ui: "按需将英文插件界面和当前主题的 Style Settings 汉化为简体中文，词典保存在本机离线复用。",
       notes: this.notesSummary || "正在读取插件清单…",
-      fingertip: "按住 Ctrl 或直接划选文本调用有道词典查词，支持美英音标、考试标签与即时发音。",
+      fingertip: "按住 Ctrl 或直接划选文本：单词调用有道词典（音标、考试标签与发音），句子或段落自动整句翻译。",
       window: "记住窗口尺寸，调节内容区与左栏宽度；改动即时生效。",
     };
     r.heading.setName(titles[this.mode]);

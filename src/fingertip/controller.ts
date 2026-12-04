@@ -1,8 +1,10 @@
 import { Notice, normalizePath, type App } from "obsidian";
+import { classifyLookupText, hasCjk } from "./classifier";
 import { FingertipPopover } from "./popover";
+import { translateSelection } from "./router";
+import type { ActiveServiceContext } from "./sentence-engines";
 import { speakSmart, speakWithBrowser, stopAll } from "./tts";
 import { extractLegacyFingertipPatch, type FingertipAccent, type FingertipConfig } from "./types";
-import { translateYoudao } from "./youdao";
 
 export const FINGERTIP_CONFLICT_PLUGIN_ID = "fingertip-translation";
 
@@ -17,6 +19,7 @@ export interface FingertipHost {
   isStopped(): boolean;
   getFingertipConfig(): FingertipConfig;
   saveFingertipConfig(patch: Partial<FingertipConfig>): Promise<void>;
+  getActiveServiceContext?: () => ActiveServiceContext | null;
 }
 
 interface DocumentListeners {
@@ -33,6 +36,7 @@ export class FingertipController {
   popover = new FingertipPopover();
   private docs = new Map<Document, DocumentListeners>();
   private requestSeq = 0;
+  private activeAbort: AbortController | null = null;
 
   constructor(private host: FingertipHost) {}
 
@@ -101,6 +105,8 @@ export class FingertipController {
     };
     const keyDown = (evt: KeyboardEvent) => {
       if (evt.key === "Escape") {
+        this.requestSeq++;
+        this.cancelActiveRequest();
         this.popover.hide();
       }
     };
@@ -125,6 +131,7 @@ export class FingertipController {
     const cfg = this.host.getFingertipConfig();
     if (!cfg.enabled || this.hasConflict()) {
       this.requestSeq++;
+      this.cancelActiveRequest();
       this.popover.hide();
       stopAll();
     }
@@ -133,20 +140,34 @@ export class FingertipController {
   playTTS(word: string, accent?: FingertipAccent, targetWin?: Window): void {
     const cfg = this.host.getFingertipConfig();
     const resolvedAccent = accent ?? cfg.accent;
-    if (cfg.ttsService === "youdao") {
-      speakSmart(word, resolvedAccent, targetWin);
+    if (cfg.ttsService === "browser") {
+      speakWithBrowser(word, resolvedAccent, targetWin, cfg.ttsRate);
     } else {
-      speakWithBrowser(word, resolvedAccent, targetWin);
+      speakSmart(word, resolvedAccent, targetWin, {
+        ttsService: cfg.ttsService,
+        bingVoiceEnUs: cfg.bingVoiceEnUs,
+        bingVoiceEnGb: cfg.bingVoiceEnGb,
+        bingVoiceZh: cfg.bingVoiceZh,
+        ttsRate: cfg.ttsRate,
+      });
     }
   }
 
   dispose(): void {
     this.requestSeq++;
+    this.cancelActiveRequest();
     for (const doc of [...this.docs.keys()]) {
       this.unwatchDocument(doc);
     }
     this.popover.hide();
     stopAll();
+  }
+
+  private cancelActiveRequest(): void {
+    if (this.activeAbort) {
+      this.activeAbort.abort();
+      this.activeAbort = null;
+    }
   }
 
   private handleMouseUp(doc: Document, evt: MouseEvent): void {
@@ -175,17 +196,52 @@ export class FingertipController {
 
   private async translateAndShow(doc: Document, text: string, rect: DOMRect): Promise<void> {
     const seq = ++this.requestSeq;
-    const result = await translateYoudao(text);
+    this.cancelActiveRequest();
+    const abortCtrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    this.activeAbort = abortCtrl;
+
+    const initialCfg = this.host.getFingertipConfig();
+    const initialMode = classifyLookupText(text);
+    const speakLang = hasCjk(text) ? "zh-CN" : "en";
+    const targetWin = doc.defaultView ?? undefined;
+    const anchorX = rect.left + rect.width / 2;
+    const anchorY = rect.top;
+
+    this.popover.show(doc, {
+      mode: initialMode,
+      loading: true,
+      text: "翻译中…",
+      originalText: text,
+      accent: initialCfg.accent,
+      showPhonetic: false,
+      phoneticMode: initialCfg.phoneticMode,
+      showCategory: false,
+      x: anchorX,
+      y: anchorY,
+      onPlayTTS: (word, accent) => this.playTTS(word, accent, targetWin),
+    });
+
+    const result = await translateSelection(text, {
+      sentenceEngine: initialCfg.sentenceEngine,
+      signal: abortCtrl?.signal,
+      getServiceContext: this.host.getActiveServiceContext,
+    });
+
+    if (this.activeAbort === abortCtrl) {
+      this.activeAbort = null;
+    }
 
     const cfg = this.host.getFingertipConfig();
-    if (seq !== this.requestSeq || this.host.isStopped() || this.hasConflict() || !cfg.enabled) {
+    if (seq !== this.requestSeq || result.cancelled || this.host.isStopped() || this.hasConflict() || !cfg.enabled) {
+      if (this.host.isStopped() || this.hasConflict() || !cfg.enabled) {
+        this.popover.hide();
+      }
       return;
     }
 
-    const speakLang = /[\u4e00-\u9fa5]/.test(text) ? "zh-CN" : "en";
-    const targetWin = doc.defaultView ?? undefined;
-
     this.popover.show(doc, {
+      mode: result.mode,
+      direction: result.direction,
       text: result.translation || result.error || "翻译失败",
       originalText: text,
       speakLang,
@@ -194,16 +250,18 @@ export class FingertipController {
       phoneticMode: cfg.phoneticMode,
       showCategory: cfg.showCategory,
       hasError: Boolean(result.error),
-      x: rect.left + rect.width / 2,
-      y: rect.top,
+      engineLabel: result.engineLabel,
+      isFallback: Boolean(result.fallbackFrom),
+      x: anchorX,
+      y: anchorY,
       meanings: result.meanings,
       phonetics: result.phonetics,
       categories: result.categories,
-      phoneticSource: result.source,
+      phoneticSource: result.phoneticSource,
       onPlayTTS: (word, accent) => this.playTTS(word, accent, targetWin),
     });
 
-    if (cfg.autoPlayTTS && !result.error) {
+    if (cfg.autoPlayTTS && !result.error && result.mode === "word") {
       this.playTTS(text, cfg.accent, targetWin);
     }
   }
