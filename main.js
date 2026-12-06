@@ -2877,7 +2877,8 @@ var HAN = /[\u3400-\u9fff]/;
 function isChineseDescription(text) {
   const han = (text.match(/[\u3400-\u9fff]/g) || []).length;
   const latin = (text.match(/[a-zA-Z]/g) || []).length;
-  return han > 0 && han >= latin;
+  const latinWords = (text.match(/[a-zA-Z]+/g) || []).length;
+  return han > 0 && (han >= latin || han >= 4 && han > latinWords && han * 5 >= latin);
 }
 function validText(value, field) {
   if (typeof value !== "string" || value.length > LIMITS[field]) {
@@ -2957,15 +2958,78 @@ function displayDescription(description) {
     ""
   ).trim();
 }
-function needsTranslation(data2, manifest) {
-  if (Object.hasOwn(data2.entries, manifest.id)) return false;
+function analyzePluginNote(data2, manifest) {
   const note = getNote(data2, manifest.id);
-  return Boolean(manifest.name && !displayAlias(note.alias, manifest.name) && !HAN.test(manifest.name)) || !note.description && !isChineseDescription(manifest.description);
+  const alias = displayAlias(note.alias, manifest.name);
+  const noteDesc = displayDescription(note.description);
+  const nativeDesc = isChineseDescription(manifest.description) ? manifest.description.trim() : "";
+  if (Object.hasOwn(data2.entries, manifest.id)) {
+    return {
+      status: "custom",
+      needsNote: false,
+      missingAlias: false,
+      missingDescription: false,
+      alias,
+      description: noteDesc,
+      sourceLabel: "\u4E2A\u4EBA\u5907\u6CE8",
+      staleCache: false
+    };
+  }
+  const effectiveDesc = noteDesc || nativeDesc;
+  const missingAlias = Boolean(manifest.name && !alias && !HAN.test(manifest.name));
+  if (!effectiveDesc) {
+    return {
+      status: "missing",
+      needsNote: true,
+      missingAlias,
+      missingDescription: true,
+      alias,
+      description: "",
+      sourceLabel: "\u7F3A\u5C11\u8BD1\u6CE8",
+      staleCache: false
+    };
+  }
+  const cached = data2.cache?.[manifest.id];
+  const cachedDesc = cached ? displayDescription(cached.description) : "";
+  const builtin = BUILTINS.get(manifest.id);
+  const builtinDesc = builtin ? displayDescription(builtin[1]) : "";
+  let status;
+  let sourceLabel;
+  let staleCache = false;
+  if (cached && cachedDesc) {
+    status = cached.kind === "ai" ? "ai" : "translation";
+    sourceLabel = cached.kind === "ai" ? "AI \u751F\u6210" : "\u514D\u8D39\u7FFB\u8BD1";
+    staleCache = Boolean(
+      manifest.version && cached.fingerprint && cached.fingerprint !== fingerprint({
+        id: manifest.id,
+        name: manifest.name,
+        description: manifest.description,
+        version: manifest.version
+      })
+    );
+  } else if (builtin && builtinDesc) {
+    status = "builtin";
+    sourceLabel = "\u5185\u7F6E\u8D44\u6599";
+  } else {
+    status = "native";
+    sourceLabel = "\u539F\u751F\u4E2D\u6587";
+  }
+  return {
+    status,
+    needsNote: false,
+    missingAlias,
+    missingDescription: false,
+    alias,
+    description: effectiveDesc,
+    sourceLabel,
+    staleCache
+  };
+}
+function needsTranslation(data2, manifest) {
+  return analyzePluginNote(data2, manifest).needsNote;
 }
 function needsAIAnalysis(data2, manifest) {
-  if (Object.hasOwn(data2.entries, manifest.id)) return false;
-  const cache = data2.cache[manifest.id];
-  return cache?.kind !== "ai" || cache.fingerprint !== fingerprint(manifest);
+  return analyzePluginNote(data2, manifest).needsNote;
 }
 
 // src/release-notes/parser.ts
@@ -3022,7 +3086,7 @@ function rowUpdateButton(row) {
   const control = row.querySelector(".setting-item-control");
   if (!control) return null;
   for (const button of control.querySelectorAll("button")) {
-    if (button.matches(".pzn-card-settings, .pzn-edit, .pzn-manager")) continue;
+    if (button.matches(".pzn-card-settings, .pzn-manager")) continue;
     if (UPDATE_BUTTON_TEXT.test((button.textContent || "").trim())) return button;
   }
   return null;
@@ -3655,22 +3719,11 @@ var PluginCardManager = class {
     const box = element(doc, "div", "pzn-note");
     const description = element(doc, "div", "pzn-description");
     const origin = element(doc, "div", "pzn-source");
-    const edit = element(doc, "button", "pzn-edit");
-    edit.type = "button";
-    (0, import_obsidian7.setIcon)(edit, "pencil");
-    edit.append(element(doc, "span", "pzn-sr-only", "\u7F16\u8F91\u4E2D\u6587\u5907\u6CE8"));
-    nameEl.insertBefore(edit, nameEl.firstElementChild);
     nameEl.append(alias);
     box.append(description, origin);
     const stop = (event) => event.stopPropagation();
     box.addEventListener("click", stop);
     box.addEventListener("contextmenu", stop);
-    edit.addEventListener("contextmenu", stop);
-    edit.addEventListener("click", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      this.host.openNoteEditor(id, originalName);
-    });
     nameEl.after(box);
     const original = info.querySelector(":scope > .setting-item-description");
     const marker = original ? doc.createComment("plugin-zh-notes-original") : null;
@@ -3746,7 +3799,6 @@ var PluginCardManager = class {
       nameEl,
       number,
       alias,
-      edit,
       box,
       description,
       origin,
@@ -3785,7 +3837,6 @@ var PluginCardManager = class {
     const control = mount.row.querySelector(".setting-item-control");
     if (control && !control.contains(mount.groupLabel)) control.prepend(mount.groupLabel);
     if (control && !control.contains(mount.gear)) control.prepend(mount.gear);
-    if (!mount.nameEl.contains(mount.edit)) mount.nameEl.insertBefore(mount.edit, mount.nameEl.firstElementChild);
     if (!mount.nameEl.contains(mount.alias)) mount.nameEl.append(mount.alias);
     if (!mount.nameEl.contains(mount.version)) mount.nameEl.append(mount.version, mount.badge);
     if (!mount.nameEl.contains(mount.updateChip)) mount.version.after(mount.updateChip);
@@ -3829,7 +3880,7 @@ var PluginCardManager = class {
     const localChinese = !Object.hasOwn(data2.entries, mount.id) && isChineseDescription(originalText) ? originalText : "";
     const description = displayDescription(note.description || localChinese);
     const hasChinese = Boolean(description);
-    const text = description || "\u5C1A\u65E0\u4E2D\u6587\u8BF4\u660E\uFF0C\u53EF\u6DFB\u52A0\u81EA\u5DF1\u7684\u4F7F\u7528\u5907\u6CE8\u3002";
+    const text = description || "\u5C1A\u65E0\u4E2D\u6587\u8BF4\u660E\uFF0C\u53EF\u5728\u63D2\u4EF6\u8BBE\u7F6E\u300C\u63D2\u4EF6\u8BD1\u6CE8\u300D\u4E2D\u8865\u5168\u6216\u7F16\u8F91\u3002";
     if (mount.description.textContent !== text) mount.description.textContent = text;
     mount.description.classList.toggle("pzn-empty", !hasChinese);
     mount.origin.hidden = true;
@@ -3840,7 +3891,6 @@ var PluginCardManager = class {
     mount.alias.remove();
     mount.number.remove();
     row.classList.remove("pzn-numbered-row");
-    mount.edit.remove();
     mount.box.remove();
     mount.groupLabel.remove();
     mount.notesButton.remove();
@@ -4031,7 +4081,6 @@ var PluginListEnhancer = class {
       getData: () => host.getData(),
       getCatalog: () => this.managementCatalog,
       getEditors: () => host.getEditors(),
-      openNoteEditor: (id, name) => host.openNoteEditor(id, name),
       openReleaseNotes: (id) => host.openReleaseNotes(id),
       openPluginSettings: (id) => host.openPluginSettings(id),
       saveManagement: (change) => host.saveManagement(change),
@@ -5253,7 +5302,7 @@ var NotesGenerator = class {
         await this.generate(manifest, mode, run);
         done++;
       }
-      progress(`\u5DF2\u8865\u5168 ${done} \u4E2A\u63D2\u4EF6\uFF0C\u5DF2\u4FDD\u5B58\u3002\u70B9\u51FB\u201C\u67E5\u770B\u63D2\u4EF6\u5217\u8868\u201D\u67E5\u770B\u7ED3\u679C\u3002`);
+      progress(`\u5DF2\u8865\u5168 ${done} \u4E2A\u63D2\u4EF6\uFF0C\u5DF2\u4FDD\u5B58\uFF0C\u53EF\u5728\u300C\u7B2C\u4E09\u65B9\u63D2\u4EF6\u300D\u5217\u8868\u4E2D\u67E5\u770B\u7ED3\u679C\u3002`);
       return { done, total: missing.length };
     } catch (error) {
       progress(`\u5DF2\u5B8C\u6210 ${done} \u4E2A\u3002${error.message}`);
@@ -5395,29 +5444,6 @@ var NoteEditor = class extends import_obsidian12.Modal {
     this.contentEl.replaceChildren();
   }
 };
-function showHelpModal(owner) {
-  const modal = new import_obsidian12.Modal(owner.app);
-  modal.setTitle("\u5E2E\u52A9\u4E0E\u989D\u5EA6\u8BF4\u660E");
-  modal.onOpen = () => {
-    modal.modalEl.classList.add("pzn-modal");
-    modal.contentEl.dataset.baIgnore = "";
-    const doc = modal.contentEl.ownerDocument;
-    for (const text of [
-      "\u514D\u8D39\u8865\u5168\u4F1A\u8865\u5168\u7F3A\u5C11\u7684\u4E2D\u6587\u540D\u79F0\u548C\u8BF4\u660E\u3002\u540D\u79F0\u91C7\u7528\u673A\u5668\u76F4\u8BD1\uFF0C\u54C1\u724C\u540D\u53EF\u80FD\u4FDD\u7559\u539F\u6587\uFF1B\u5168\u90E8\u9F50\u5168\u65F6\u65E0\u9700\u91CD\u590D\u64CD\u4F5C\uFF0C\u53EF\u4ECE\u9875\u9762\u53F3\u4E0A\u89D2\u67E5\u770B\u63D2\u4EF6\u5217\u8868\u3002",
-      "AI \u751F\u6210\u540D\u79F0\u4E0E\u8BF4\u660E\u4F9D\u636E\u63D2\u4EF6\u4ECB\u7ECD\u548C\u516C\u5F00\u4F5C\u8005\u8D44\u6599\u3002AI \u670D\u52A1\u53EF\u7528\u4E8E\u300C\u63D2\u4EF6\u754C\u9762\u6C49\u5316\u300D\u300C\u63D2\u4EF6\u8BD1\u6CE8\u300D\u4E0E\u300C\u5212\u8BCD\u67E5\u8BD1\u300D\u6574\u53E5\u7FFB\u8BD1\uFF1BDeepL / DeepLX \u53EF\u7528\u4E8E\u300C\u63D2\u4EF6\u754C\u9762\u6C49\u5316\u300D\u4E0E\u300C\u5212\u8BCD\u67E5\u8BD1\u300D\u6574\u53E5\u7FFB\u8BD1\uFF08\u4E0D\u652F\u6301\u751F\u6210\u63D2\u4EF6\u8BD1\u6CE8\uFF09\u3002\u4FDD\u5B58\u5E76\u6D4B\u8BD5\u53EA\u9A8C\u8BC1\u8FDE\u63A5\uFF0C\u4E0D\u4F1A\u542F\u52A8\u6279\u91CF\u4EFB\u52A1\uFF1B\u6D4B\u8BD5\u548C\u751F\u6210\u53EF\u80FD\u4EA7\u751F\u63A5\u53E3\u8D39\u7528\u3002",
-      "\u514D\u8D39\u670D\u52A1\u7531 MyMemory \u63D0\u4F9B\uFF0C\u533F\u540D\u989D\u5EA6\u6BCF\u5929 5,000 \u5B57\u7B26\uFF1B\u672C\u63D2\u4EF6\u6309\u6BCF\u5E93\u6BCF\u5929 4,500 \u5B57\u7B26\u4FDD\u62A4\uFF08\u6309 UTC \u81EA\u7136\u65E5\u91CD\u7F6E\uFF09\u3002\u989D\u5EA6\u7528\u5B8C\u65F6\u4FDD\u7559\u5DF2\u6709\u7ED3\u679C\u3002",
-      "\u53EA\u53D1\u9001\u63D2\u4EF6\u540D\u79F0\u3001\u4ECB\u7ECD\u548C\u5FC5\u8981\u7684\u516C\u5F00 README \u8282\u9009\uFF0C\u4E0D\u53D1\u9001\u7B14\u8BB0\u5185\u5BB9\u3002\u5BC6\u94A5\u4FDD\u5B58\u5230 Obsidian \u5BC6\u94A5\u5B58\u50A8\u3002\u4F60\u7684\u4E2A\u4EBA\u5907\u6CE8\u59CB\u7EC8\u4F18\u5148\u3002"
-    ]) {
-      modal.contentEl.append(element(doc, "p", "pzn-help-paragraph", text));
-    }
-  };
-  modal.onClose = () => {
-    owner.editors.delete(modal);
-    modal.contentEl.replaceChildren();
-  };
-  owner.editors.add(modal);
-  modal.open();
-}
 
 // src/settings/tab.ts
 var import_obsidian20 = require("obsidian");
@@ -5577,7 +5603,18 @@ function renderFingertipPanel(panel, ctx) {
 
 // src/settings/notes-panel.ts
 var import_obsidian14 = require("obsidian");
-function renderNotesPanel(panel, ctx, onRunBatch) {
+var SOURCE_ORDER = [
+  ["custom", "\u4E2A\u4EBA\u5907\u6CE8"],
+  ["ai", "AI \u751F\u6210"],
+  ["translation", "\u514D\u8D39\u7FFB\u8BD1"],
+  ["builtin", "\u5185\u7F6E\u8D44\u6599"],
+  ["native", "\u539F\u751F\u4E2D\u6587"]
+];
+function effectiveFilter(filter, missingCount) {
+  if (filter !== "auto") return filter;
+  return missingCount > 0 ? "missing" : "all";
+}
+function renderNotesPanel(panel, ctx, state, callbacks) {
   const doc = panel.ownerDocument;
   const owner = ctx.owner;
   const button = (parent, text, callback, className = "") => {
@@ -5587,38 +5624,28 @@ function renderNotesPanel(panel, ctx, onRunBatch) {
     parent.append(el);
     return el;
   };
-  const aiCard = ctx.card(
+  const batchCard = ctx.card(
     panel,
-    "AI \u751F\u6210\u540D\u79F0\u4E0E\u8BF4\u660E",
-    "\u4F9D\u636E\u63D2\u4EF6\u4ECB\u7ECD\u4E0E\u516C\u5F00 README \u751F\u6210\uFF0C\u590D\u7528\u300CAI\u5F15\u64CE\u914D\u7F6E\u300D\u4E2D\u7684 AI \u6A21\u578B\uFF0C\u4E0D\u8986\u76D6\u4E2A\u4EBA\u5907\u6CE8\u3002"
+    "\u6279\u91CF\u8865\u5168\u7F3A\u5931\u8BD1\u6CE8",
+    "\u4EC5\u8865\u5168\u7F3A\u5C11\u4E2D\u6587\u8BD1\u6CE8\u7684\u63D2\u4EF6\uFF0C\u4FDD\u7559\u4E2A\u4EBA\u5907\u6CE8\u3001\u5DF2\u6709\u7F13\u5B58\u3001\u5185\u7F6E\u8D44\u6599\u4E0E\u63D2\u4EF6\u539F\u751F\u4E2D\u6587\u3002"
   );
-  aiCard.card.classList.add("pzn-notes-ai-card");
+  batchCard.card.classList.add("pzn-notes-batch-card");
   let aiButton;
-  const aiSetting = new import_obsidian14.Setting(aiCard.body).setName("\u6279\u91CF\u751F\u6210\u72B6\u6001").addButton((b) => {
-    b.setButtonText("AI \u751F\u6210\u540D\u79F0\u4E0E\u8BF4\u660E").setCta().onClick(() => onRunBatch("ai"));
+  let freeButton;
+  const batchSetting = new import_obsidian14.Setting(batchCard.body).setName("\u7F3A\u5931\u9879\u68C0\u6D4B").addButton((b) => {
+    b.setButtonText("AI \u8865\u5168\u7F3A\u5931").setCta().onClick(() => callbacks.onRunBatch("ai"));
     aiButton = b.buttonEl;
+  }).addButton((b) => {
+    b.setButtonText("\u514D\u8D39\u8865\u5168\u7F3A\u5931").onClick(() => callbacks.onRunBatch("translation"));
+    freeButton = b.buttonEl;
   });
-  aiSetting.descEl.setAttribute("role", "status");
-  const aiStatus = aiSetting.descEl;
+  batchSetting.descEl.setAttribute("role", "status");
+  const batchStatus = batchSetting.descEl;
   const notesProgress = element(doc, "div", "pzn-task");
   const notesProgressText = element(doc, "span");
   notesProgressText.setAttribute("role", "status");
   notesProgress.append(notesProgressText);
   button(notesProgress, "\u505C\u6B62", () => owner.cancelTask(), "pzn-text-button");
-  aiCard.body.append(notesProgress);
-  const freeCard = ctx.card(
-    panel,
-    "\u514D\u8D39\u8865\u5168\u540D\u79F0\u4E0E\u8BF4\u660E",
-    "\u65E0\u9700\u5BC6\u94A5\uFF0C\u901A\u8FC7 MyMemory \u514D\u8D39\u63A5\u53E3\u6309\u9700\u8865\u9F50\u7F3A\u5931\u7684\u4E2D\u6587\u522B\u540D\u4E0E\u8BF4\u660E\uFF0C\u4FDD\u7559\u5DF2\u6709\u4E2D\u6587\u4E0E\u4E2A\u4EBA\u5907\u6CE8\u3002"
-  );
-  freeCard.card.classList.add("pzn-notes-free-card");
-  let freeButton;
-  const freeSetting = new import_obsidian14.Setting(freeCard.body).setName("\u7F3A\u5931\u9879\u68C0\u6D4B").addButton((b) => {
-    b.setButtonText("\u514D\u8D39\u8865\u5168\u540D\u79F0\u4E0E\u8BF4\u660E").onClick(() => onRunBatch("translation"));
-    freeButton = b.buttonEl;
-  });
-  freeSetting.descEl.setAttribute("role", "status");
-  const freeStatus = freeSetting.descEl;
   const quota = element(doc, "div", "pzn-quota");
   const quotaHeader = element(doc, "div", "pzn-quota-header");
   const quotaText = element(doc, "span");
@@ -5631,53 +5658,231 @@ function renderNotesPanel(panel, ctx, onRunBatch) {
     quotaMeter,
     element(doc, "small", "pzn-muted", "\u540D\u79F0\u4E0E\u8BF4\u660E\u5171\u7528\u6BCF\u65E5 4,500 \u5B57\u7B26\u9650\u989D\uFF08\u6309 UTC \u81EA\u7136\u65E5\u91CD\u7F6E\uFF09\uFF0C\u5DF2\u6709\u8BD1\u6587\u4E0D\u6D88\u8017\u989D\u5EA6\u3002")
   );
-  const freeProgress = element(doc, "div", "pzn-task");
-  const freeProgressText = element(doc, "span");
-  freeProgressText.setAttribute("role", "status");
-  freeProgress.append(freeProgressText);
-  button(freeProgress, "\u505C\u6B62", () => owner.cancelTask(), "pzn-text-button");
-  freeCard.body.append(quota, freeProgress);
+  batchCard.body.append(notesProgress, quota);
+  const listCard = ctx.collapsibleCard(
+    panel,
+    "notes-list",
+    "\u63D2\u4EF6\u8BD1\u6CE8\u6E05\u5355",
+    "\u6309\u6765\u6E90\u67E5\u770B\u5404\u63D2\u4EF6\u7684\u4E2D\u6587\u8BD1\u6CE8\u72B6\u6001\uFF0C\u652F\u6301\u6309\u9700\u5BF9\u5355\u4E2A\u63D2\u4EF6\u751F\u6210\u3001\u4F18\u5316\u6216\u7F16\u8F91\u5907\u6CE8\u3002",
+    true
+  );
+  listCard.card.classList.add("pzn-notes-list-card");
+  const toolbar = element(doc, "div", "pzn-notes-toolbar");
+  const filterGroup = element(doc, "div", "pzn-filter-pills");
+  filterGroup.setAttribute("role", "group");
+  filterGroup.setAttribute("aria-label", "\u6309\u8BD1\u6CE8\u72B6\u6001\u7B5B\u9009");
+  const makeFilterBtn = (mode, label) => {
+    const btn = button(
+      filterGroup,
+      label,
+      () => {
+        state.filter = mode;
+        callbacks.onFilterOrQueryChange();
+      },
+      "pzn-filter-pill"
+    );
+    btn.dataset.filter = mode;
+    btn.setAttribute("aria-pressed", "false");
+    return btn;
+  };
+  const filterButtons = {
+    missing: makeFilterBtn("missing", "\u5F85\u8865\u5168"),
+    covered: makeFilterBtn("covered", "\u5DF2\u6709\u8BD1\u6CE8"),
+    all: makeFilterBtn("all", "\u5168\u90E8")
+  };
+  const searchInput = element(doc, "input", "pzn-notes-search");
+  searchInput.type = "search";
+  searchInput.placeholder = "\u641C\u7D22\u63D2\u4EF6\u540D\u79F0\u3001\u4E2D\u6587\u522B\u540D\u6216 ID";
+  searchInput.setAttribute("aria-label", "\u641C\u7D22\u63D2\u4EF6\u8BD1\u6CE8");
+  searchInput.value = state.query;
+  searchInput.addEventListener("input", () => {
+    state.query = searchInput.value;
+    callbacks.onFilterOrQueryChange();
+  });
+  toolbar.append(filterGroup, searchInput);
+  const listSummary = element(doc, "p", "pzn-notes-summary", "\u6B63\u5728\u8BFB\u53D6\u5DF2\u5B89\u88C5\u63D2\u4EF6\u7684\u8BD1\u6CE8\u72B6\u6001\u2026");
+  listSummary.setAttribute("aria-live", "polite");
+  const listGrid = element(doc, "div", "pzn-notes-grid");
+  listCard.body.append(toolbar, listSummary, listGrid);
+  const help = ctx.section(panel, "notes-help", "\u4F7F\u7528\u8BF4\u660E", "\u4E86\u89E3\u8BD1\u6CE8\u4F18\u5148\u7EA7\u3001\u514D\u8D39\u989D\u5EA6\u4E0E\u9690\u79C1\u8FB9\u754C\u3002", false);
+  help.body.append(
+    element(
+      doc,
+      "p",
+      "",
+      "\u663E\u793A\u4F18\u5148\u7EA7\u4E3A\u300C\u4E2A\u4EBA\u5907\u6CE8 > \u751F\u6210\u7F13\u5B58 > \u5185\u7F6E\u8D44\u6599 > \u63D2\u4EF6\u539F\u751F\u4E2D\u6587\u300D\u3002\u4E2A\u4EBA\u5907\u6CE8\u59CB\u7EC8\u4F18\u5148\uFF0C\u4E0D\u4F1A\u88AB\u6279\u91CF\u751F\u6210\u81EA\u52A8\u8986\u76D6\u3002"
+    ),
+    element(
+      doc,
+      "p",
+      "",
+      "\u514D\u8D39\u8865\u5168\u7531 MyMemory \u63D0\u4F9B\uFF0C\u672C\u63D2\u4EF6\u6309\u6BCF\u5E93\u6BCF\u65E5 4,500 \u5B57\u7B26\u4FDD\u62A4\uFF08\u6309 UTC \u81EA\u7136\u65E5\u91CD\u7F6E\uFF09\uFF0C\u989D\u5EA6\u7528\u5B8C\u65F6\u4FDD\u7559\u5DF2\u6709\u7ED3\u679C\uFF1B\u540D\u79F0\u91C7\u7528\u673A\u5668\u76F4\u8BD1\uFF0C\u54C1\u724C\u540D\u53EF\u80FD\u4FDD\u7559\u539F\u6587\u3002"
+    ),
+    element(
+      doc,
+      "p",
+      "",
+      "AI \u751F\u6210\u4F9D\u636E\u63D2\u4EF6\u4ECB\u7ECD\u4E0E\u516C\u5F00 README \u8282\u9009\uFF0C\u4E0D\u53D1\u9001\u7B14\u8BB0\u5185\u5BB9\u3002AI \u670D\u52A1\u53EF\u7528\u4E8E\u300C\u63D2\u4EF6\u754C\u9762\u6C49\u5316\u300D\u300C\u63D2\u4EF6\u8BD1\u6CE8\u300D\u4E0E\u300C\u5212\u8BCD\u67E5\u8BD1\u300D\u6574\u53E5\u7FFB\u8BD1\uFF1BDeepL / DeepLX \u4E0D\u652F\u6301\u751F\u6210\u63D2\u4EF6\u8BD1\u6CE8\u3002"
+    )
+  );
   return {
     freeButton,
-    freeStatus,
     aiButton,
-    aiStatus,
+    batchStatus,
     notesProgress,
     notesProgressText,
-    freeProgress,
-    freeProgressText,
     quotaText,
-    quotaMeter
+    quotaMeter,
+    filterButtons,
+    searchInput,
+    listSummary,
+    listGrid
   };
 }
-function refreshNotesPanel(refs, owner, manifests, messages, busy) {
+function refreshNotesPanel(refs, owner, manifests, state, busy, callbacks) {
   const run = owner.activeRun;
-  let missing = null;
-  let aiMissing = null;
-  if (manifests) {
-    missing = manifests.filter((m) => needsTranslation(owner.data, m)).length;
-    aiMissing = manifests.filter((m) => needsAIAnalysis(owner.data, m)).length;
-  }
   const activeServiceDef = providerFor(owner.data.settings.provider || "deepseek");
   const machineOnly = activeServiceDef.kind === "machine";
-  refs.freeButton.hidden = missing === 0 || missing === null;
+  const aiReady = !machineOnly && owner.isAIReady();
+  const analyzed = manifests ? manifests.map((manifest) => ({ manifest, analysis: analyzePluginNote(owner.data, manifest) })) : [];
+  const counts = {
+    custom: 0,
+    ai: 0,
+    translation: 0,
+    builtin: 0,
+    native: 0,
+    missing: 0
+  };
+  for (const item of analyzed) counts[item.analysis.status]++;
+  const totalCount = manifests ? analyzed.length : null;
+  const missingCount = manifests ? counts.missing : null;
+  const coveredCount = manifests && missingCount !== null ? analyzed.length - missingCount : null;
+  refs.aiButton.textContent = missingCount === null || missingCount === 0 ? "AI \u8865\u5168\u7F3A\u5931" : `AI \u8865\u5168\u7F3A\u5931\uFF08${missingCount} \u4E2A\uFF09`;
+  refs.aiButton.disabled = busy || !aiReady || missingCount === null || missingCount === 0;
+  refs.freeButton.textContent = missingCount === null || missingCount === 0 ? "\u514D\u8D39\u8865\u5168\u7F3A\u5931" : `\u514D\u8D39\u8865\u5168\u7F3A\u5931\uFF08${missingCount} \u4E2A\uFF09`;
+  refs.freeButton.hidden = missingCount === null || missingCount === 0;
   refs.freeButton.disabled = busy;
-  const notesRunning = run && ["notes-ai", "notes-free"].includes(run.kind || "");
-  refs.freeStatus.textContent = notesRunning && run?.kind === "notes-free" ? "" : messages.translation || (missing === null ? "\u6B63\u5728\u8BFB\u53D6\u63D2\u4EF6\u6E05\u5355\u2026" : missing === 0 ? "\u4E2D\u6587\u540D\u79F0\u4E0E\u8BF4\u660E\u5DF2\u9F50\u5168\uFF0C\u65E0\u9700\u514D\u8D39\u7FFB\u8BD1\u3002" : `\u6709 ${missing} \u4E2A\u63D2\u4EF6\u7F3A\u5C11\u4E2D\u6587\u540D\u79F0\u6216\u8BF4\u660E\u3002`);
-  refs.aiButton.textContent = aiMissing === null ? "AI \u751F\u6210\u540D\u79F0\u4E0E\u8BF4\u660E" : `AI \u751F\u6210\u540D\u79F0\u4E0E\u8BF4\u660E\uFF08${aiMissing} \u4E2A\uFF09`;
-  refs.aiButton.disabled = busy || machineOnly || !owner.isAIReady() || aiMissing === null || aiMissing === 0;
-  refs.aiStatus.textContent = notesRunning && run?.kind === "notes-ai" ? "" : messages.ai || (machineOnly ? `\u5F53\u524D\u670D\u52A1\u4E3A\u300C${activeServiceDef.name}\u300D\uFF0C\u652F\u6301\u63D2\u4EF6\u754C\u9762\u6C49\u5316\u4E0E\u5212\u8BCD\u6574\u53E5\u7FFB\u8BD1\uFF1B\u751F\u6210\u63D2\u4EF6\u8BD1\u6CE8\u8BF7\u5230\u300CAI\u5F15\u64CE\u914D\u7F6E\u300D\u5207\u6362\u4E3A AI \u670D\u52A1\u3002` : !owner.isAIReady() ? "\u5C1A\u672A\u914D\u7F6E\u6216\u9A8C\u8BC1 AI \u670D\u52A1\uFF0C\u8BF7\u5148\u5230\u300CAI\u5F15\u64CE\u914D\u7F6E\u300D\u4FDD\u5B58\u5E76\u6D4B\u8BD5\u3002" : aiMissing === null ? "\u6B63\u5728\u8BFB\u53D6\u63D2\u4EF6\u6E05\u5355\u2026" : aiMissing === 0 ? "\u5F53\u524D\u65E0\u9700\u66F4\u65B0\u3002" : `\u5F85\u751F\u6210 ${aiMissing} \u4E2A\u63D2\u4EF6\u7684\u4E2D\u6587\u8D44\u6599`);
-  const aiRunning = Boolean(run && (run.kind === "notes-ai" || run.kind === "settings-ui" && run.mode === "ai"));
-  const freeRunning = Boolean(
-    run && (run.kind === "notes-free" || run.kind === "settings-ui" && run.mode === "translation")
+  const notesRunning = Boolean(
+    run && (run.kind === "notes-ai" || run.kind === "notes-free" || run.kind === "settings-ui" && (run.mode === "ai" || run.mode === "translation"))
   );
-  refs.notesProgress.hidden = !aiRunning;
-  refs.notesProgressText.textContent = aiRunning ? run?.cancelled ? "\u6B63\u5728\u505C\u6B62 AI \u7FFB\u8BD1\u2026" : run?.taskName || "\u6B63\u5728\u4F7F\u7528 AI \u7FFB\u8BD1\u2026" : "";
-  refs.freeProgress.hidden = !freeRunning;
-  refs.freeProgressText.textContent = freeRunning ? run?.cancelled ? "\u6B63\u5728\u505C\u6B62\u514D\u8D39\u7FFB\u8BD1\u2026" : run?.taskName || "\u6B63\u5728\u4F7F\u7528\u514D\u8D39\u670D\u52A1\u7FFB\u8BD1\u2026" : "";
+  if (notesRunning) {
+    refs.batchStatus.textContent = "";
+  } else if (state.message) {
+    refs.batchStatus.textContent = state.message;
+  } else if (missingCount === null || totalCount === null) {
+    refs.batchStatus.textContent = "\u6B63\u5728\u8BFB\u53D6\u63D2\u4EF6\u6E05\u5355\u2026";
+  } else if (missingCount === 0) {
+    refs.batchStatus.textContent = totalCount === 0 ? "\u672A\u68C0\u6D4B\u5230\u5DF2\u5B89\u88C5\u7684\u7B2C\u4E09\u65B9\u63D2\u4EF6\u3002" : `\u5168\u90E8 ${totalCount} \u4E2A\u63D2\u4EF6\u5747\u5DF2\u6709\u4E2D\u6587\u8BD1\u6CE8\uFF0C\u65E0\u9700\u6279\u91CF\u8865\u5168\u3002`;
+  } else if (machineOnly) {
+    refs.batchStatus.textContent = `\u6709 ${missingCount} \u4E2A\u63D2\u4EF6\u7F3A\u5C11\u4E2D\u6587\u8BD1\u6CE8\u3002\u5F53\u524D\u670D\u52A1\u4E3A\u300C${activeServiceDef.name}\u300D\uFF0C\u652F\u6301\u63D2\u4EF6\u754C\u9762\u6C49\u5316\u4E0E\u5212\u8BCD\u6574\u53E5\u7FFB\u8BD1\uFF1B\u751F\u6210\u63D2\u4EF6\u8BD1\u6CE8\u8BF7\u5230\u300CAI\u5F15\u64CE\u914D\u7F6E\u300D\u5207\u6362\u4E3A AI \u670D\u52A1\u3002`;
+  } else if (!aiReady) {
+    refs.batchStatus.textContent = `\u6709 ${missingCount} \u4E2A\u63D2\u4EF6\u7F3A\u5C11\u4E2D\u6587\u8BD1\u6CE8\u3002AI \u670D\u52A1\u5C1A\u672A\u914D\u7F6E\u6216\u9A8C\u8BC1\uFF0C\u8BF7\u5148\u5230\u300CAI\u5F15\u64CE\u914D\u7F6E\u300D\u4FDD\u5B58\u5E76\u6D4B\u8BD5\uFF0C\u6216\u70B9\u51FB\u53F3\u4FA7\u201C\u514D\u8D39\u8865\u5168\u7F3A\u5931\u201D\u3002`;
+  } else {
+    refs.batchStatus.textContent = `\u5F85\u8865\u5168 ${missingCount} \u4E2A\u63D2\u4EF6\u7684\u4E2D\u6587\u8D44\u6599\uFF0C\u4E0B\u65B9\u53EF\u6309\u63D2\u4EF6\u67E5\u770B\u6765\u6E90\u6216\u5355\u72EC\u751F\u6210\u3002`;
+  }
+  refs.notesProgress.hidden = !notesRunning;
+  refs.notesProgressText.textContent = notesRunning ? run?.cancelled ? run.mode === "ai" ? "\u6B63\u5728\u505C\u6B62 AI \u751F\u6210\u2026" : "\u6B63\u5728\u505C\u6B62\u514D\u8D39\u8865\u5168\u2026" : run?.taskName || (run?.mode === "ai" ? "\u6B63\u5728\u4F7F\u7528 AI \u751F\u6210\u8BD1\u6CE8\u2026" : "\u6B63\u5728\u4F7F\u7528\u514D\u8D39\u670D\u52A1\u8865\u5168\u8BD1\u6CE8\u2026") : "";
   const used = owner.data.usage.date === (/* @__PURE__ */ new Date()).toISOString().slice(0, 10) ? owner.data.usage.chars : 0;
   refs.quotaText.textContent = `${used.toLocaleString()} / ${DAILY_BUDGET.toLocaleString()} \u5B57\u7B26`;
   refs.quotaMeter.value = Math.min(used, DAILY_BUDGET);
+  if (refs.searchInput.value !== state.query) refs.searchInput.value = state.query;
+  const resolvedFilter = effectiveFilter(state.filter, missingCount ?? 0);
+  refs.filterButtons.missing.textContent = missingCount === null ? "\u5F85\u8865\u5168" : `\u5F85\u8865\u5168 (${missingCount})`;
+  refs.filterButtons.covered.textContent = coveredCount === null ? "\u5DF2\u6709\u8BD1\u6CE8" : `\u5DF2\u6709\u8BD1\u6CE8 (${coveredCount})`;
+  refs.filterButtons.all.textContent = totalCount === null ? "\u5168\u90E8" : `\u5168\u90E8 (${totalCount})`;
+  for (const mode of ["missing", "covered", "all"]) {
+    refs.filterButtons[mode].setAttribute("aria-pressed", String(resolvedFilter === mode));
+  }
+  const doc = refs.listGrid.ownerDocument;
+  refs.listGrid.replaceChildren();
+  if (!manifests) {
+    refs.listSummary.textContent = "\u6B63\u5728\u8BFB\u53D6\u5DF2\u5B89\u88C5\u63D2\u4EF6\u7684\u8BD1\u6CE8\u72B6\u6001\u2026";
+    return;
+  }
+  const coveredParts = SOURCE_ORDER.filter(([kind]) => counts[kind] > 0).map(
+    ([kind, label]) => `${label} ${counts[kind]}`
+  );
+  const coveredDetail = coveredParts.length ? `\uFF08${coveredParts.join(" \xB7 ")}\uFF09` : "";
+  refs.listSummary.textContent = `\u5F85\u8865\u5168 ${counts.missing} \u4E2A\uFF1B\u5DF2\u6709\u8BD1\u6CE8 ${coveredCount ?? 0} \u4E2A${coveredDetail}\u3002`;
+  const query = state.query.trim().toLowerCase();
+  const filtered = analyzed.filter(({ analysis }) => {
+    if (resolvedFilter === "missing") return analysis.needsNote;
+    if (resolvedFilter === "covered") return !analysis.needsNote;
+    return true;
+  }).filter(({ manifest, analysis }) => {
+    if (!query) return true;
+    const haystack = `${manifest.name}
+${manifest.id}
+${analysis.alias}
+${analysis.description}`.toLowerCase();
+    return haystack.includes(query);
+  }).sort((a, b) => {
+    if (a.analysis.needsNote !== b.analysis.needsNote) return a.analysis.needsNote ? -1 : 1;
+    return a.manifest.name.localeCompare(b.manifest.name);
+  });
+  if (!filtered.length) {
+    const emptyText = analyzed.length === 0 ? "\u672A\u68C0\u6D4B\u5230\u5DF2\u5B89\u88C5\u7684\u7B2C\u4E09\u65B9\u63D2\u4EF6\u3002" : query ? "\u6CA1\u6709\u5339\u914D\u7684\u63D2\u4EF6\uFF0C\u8BD5\u8BD5\u5176\u4ED6\u540D\u79F0\u6216 ID\u3002" : resolvedFilter === "missing" ? "\u6240\u6709\u5DF2\u5B89\u88C5\u63D2\u4EF6\u5747\u5DF2\u6709\u4E2D\u6587\u8BD1\u6CE8\uFF0C\u65E0\u9700\u8865\u5168\u3002" : "\u5F53\u524D\u7B5B\u9009\u4E0B\u6CA1\u6709\u53EF\u663E\u793A\u7684\u63D2\u4EF6\u3002";
+    refs.listGrid.append(element(doc, "p", "ba-empty", emptyText));
+    return;
+  }
+  for (const { manifest, analysis } of filtered) {
+    const tile = element(doc, "article", "pzn-note-tile");
+    tile.dataset.status = analysis.status;
+    tile.dataset.pluginId = manifest.id;
+    const head = element(doc, "div", "pzn-note-tile-head");
+    const nameEl = element(doc, "div", "pzn-note-tile-name", manifest.name || manifest.id);
+    nameEl.title = `${manifest.name} (${manifest.id})`;
+    const badge = element(doc, "span", `pzn-note-badge is-${analysis.status}`, analysis.sourceLabel);
+    head.append(nameEl, badge);
+    const body = element(doc, "div", "pzn-note-tile-body");
+    if (analysis.alias) {
+      const aliasEl = element(doc, "div", "pzn-note-tile-alias", analysis.alias);
+      aliasEl.title = analysis.alias;
+      body.append(aliasEl);
+    }
+    if (analysis.needsNote) {
+      const rawDesc = manifest.description.trim();
+      const descText = rawDesc ? `\u6682\u65E0\u4E2D\u6587\u8BD1\u6CE8 \xB7 ${rawDesc}` : "\u6682\u65E0\u4E2D\u6587\u540D\u79F0\u4E0E\u8BF4\u660E";
+      const descEl = element(doc, "p", "pzn-note-tile-desc is-missing", descText);
+      descEl.title = descText;
+      body.append(descEl);
+    } else {
+      const descEl = element(doc, "p", "pzn-note-tile-desc", analysis.description);
+      descEl.title = analysis.description;
+      body.append(descEl);
+      if (analysis.staleCache) {
+        body.append(element(doc, "span", "pzn-note-tile-hint", "\u63D2\u4EF6\u5DF2\u66F4\u65B0\uFF0C\u53EF\u6309\u9700\u91CD\u751F\u6210"));
+      }
+    }
+    const actions = element(doc, "div", "pzn-note-tile-actions");
+    const editBtn = element(doc, "button", "", "\u7F16\u8F91");
+    editBtn.type = "button";
+    editBtn.addEventListener("click", () => owner.openNoteEditor(manifest.id, manifest.name));
+    actions.append(editBtn);
+    const isThisAiRunning = Boolean(run && run.currentId === manifest.id && run.mode === "ai");
+    const aiBtn = element(
+      doc,
+      "button",
+      "",
+      isThisAiRunning ? "\u751F\u6210\u4E2D\u2026" : analysis.needsNote ? "AI \u751F\u6210" : "AI \u4F18\u5316"
+    );
+    aiBtn.type = "button";
+    aiBtn.disabled = busy || !aiReady;
+    if (machineOnly) aiBtn.title = `\u5F53\u524D\u670D\u52A1\u300C${activeServiceDef.name}\u300D\u4E0D\u652F\u6301\u751F\u6210\u63D2\u4EF6\u8BD1\u6CE8`;
+    else if (!aiReady) aiBtn.title = "\u8BF7\u5148\u5728\u300CAI\u5F15\u64CE\u914D\u7F6E\u300D\u4FDD\u5B58\u5E76\u6D4B\u8BD5 AI \u670D\u52A1";
+    aiBtn.addEventListener("click", () => callbacks.onRunOne(manifest.id, manifest.name, "ai"));
+    actions.append(aiBtn);
+    if (analysis.needsNote) {
+      const isThisFreeRunning = Boolean(run && run.currentId === manifest.id && run.mode === "translation");
+      const freeBtn = element(doc, "button", "", isThisFreeRunning ? "\u8865\u5168\u4E2D\u2026" : "\u514D\u8D39\u8865\u5168");
+      freeBtn.type = "button";
+      freeBtn.disabled = busy;
+      freeBtn.addEventListener("click", () => callbacks.onRunOne(manifest.id, manifest.name, "translation"));
+      actions.append(freeBtn);
+    }
+    tile.append(head, body, actions);
+    refs.listGrid.append(tile);
+  }
 }
 
 // src/settings/service-panel.ts
@@ -5894,6 +6099,32 @@ function createCard(el, title, description = "") {
   card.append(head, body);
   el.append(card);
   return { card, head, title: titleEl, desc, body };
+}
+function createCollapsibleCard(el, opened, id, title, description = "", initial = true) {
+  const doc = el.ownerDocument;
+  const details = element(doc, "details", "pzn-card pzn-card-collapsible");
+  details.open = opened.get(id) ?? initial;
+  const head = element(doc, "summary", "pzn-card-head");
+  const headText = element(doc, "div", "pzn-card-head-text");
+  const titleEl = element(doc, "h3", "pzn-card-title", title);
+  const desc = element(doc, "p", "pzn-card-desc", description);
+  desc.hidden = !description;
+  headText.append(titleEl, desc);
+  head.append(headText);
+  const body = element(doc, "div", "pzn-card-body");
+  details.append(head, body);
+  details.addEventListener("toggle", () => {
+    opened.set(id, details.open);
+  });
+  head.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+      event.preventDefault();
+      details.open = event.key === "ArrowRight";
+      opened.set(id, details.open);
+    }
+  });
+  el.append(details);
+  return { details, card: details, head, title: titleEl, desc, body };
 }
 function createStatusCard(el) {
   const card = element(el.ownerDocument, "div", "pzn-status-card");
@@ -12294,6 +12525,10 @@ var ThemeUi = class {
 };
 
 // src/settings/ui-panel.ts
+function effectiveUiFilter(filter, untranslatedCount) {
+  if (filter !== "auto") return filter;
+  return untranslatedCount > 0 ? "untranslated" : "all";
+}
 function renderUiPanel(panel, ctx, state) {
   const doc = panel.ownerDocument;
   const p = ctx.owner;
@@ -12325,7 +12560,13 @@ function renderUiPanel(panel, ctx, state) {
       }
     })
   );
-  const themeCard = ctx.card(panel, "\u5F53\u524D\u4E3B\u9898\u6C49\u5316", "\u6C49\u5316\u5F53\u524D\u4E3B\u9898\u5728 Style Settings \u4E2D\u7684\u6807\u9898\u3001\u8BF4\u660E\u548C\u9009\u9879\u3002");
+  const themeCard = ctx.collapsibleCard(
+    panel,
+    "ui-theme",
+    "\u5F53\u524D\u4E3B\u9898\u6C49\u5316",
+    "\u6C49\u5316\u5F53\u524D\u4E3B\u9898\u5728 Style Settings \u4E2D\u7684\u6807\u9898\u3001\u8BF4\u660E\u548C\u9009\u9879\u3002",
+    true
+  );
   const renderTheme = () => {
     themeCard.body.replaceChildren();
     const name = ui.currentThemeName();
@@ -12372,77 +12613,186 @@ function renderUiPanel(panel, ctx, state) {
     );
   };
   renderTheme();
-  const pluginsCard = ctx.card(panel, "\u63D2\u4EF6\u6C49\u5316", "\u67E5\u627E\u82F1\u6587\u63D2\u4EF6\uFF0C\u751F\u6210\u6216\u7BA1\u7406\u5DF2\u4FDD\u5B58\u7684\u754C\u9762\u4E2D\u6587\u8BCD\u5178\u3002");
-  const search = new import_obsidian17.Setting(pluginsCard.body).setName("\u67E5\u627E\u63D2\u4EF6");
-  const listSummary = element(doc, "p", "ba-list-summary", "\u6B63\u5728\u672C\u5730\u8BC6\u522B\u63D2\u4EF6\u754C\u9762\u8BED\u8A00\u2026");
+  const pluginsCard = ctx.collapsibleCard(
+    panel,
+    "ui-plugins-list",
+    "\u63D2\u4EF6\u6C49\u5316",
+    "\u67E5\u627E\u82F1\u6587\u63D2\u4EF6\uFF0C\u751F\u6210\u6216\u7BA1\u7406\u5DF2\u4FDD\u5B58\u7684\u754C\u9762\u4E2D\u6587\u8BCD\u5178\u3002",
+    true
+  );
+  pluginsCard.card.classList.add("pzn-ui-list-card");
+  const toolbar = element(doc, "div", "pzn-notes-toolbar");
+  const filterGroup = element(doc, "div", "pzn-filter-pills");
+  filterGroup.setAttribute("role", "group");
+  filterGroup.setAttribute("aria-label", "\u6309\u6C49\u5316\u72B6\u6001\u7B5B\u9009");
+  const makeFilterBtn = (mode, label) => {
+    const btn = element(doc, "button", "pzn-filter-pill", label);
+    btn.type = "button";
+    btn.dataset.filter = mode;
+    btn.setAttribute("aria-pressed", "false");
+    btn.addEventListener("click", () => {
+      state.uiFilter = mode;
+      renderPlugins();
+    });
+    filterGroup.append(btn);
+    return btn;
+  };
+  const filterButtons = {
+    untranslated: makeFilterBtn("untranslated", "\u672A\u6C49\u5316"),
+    translated: makeFilterBtn("translated", "\u5DF2\u6C49\u5316"),
+    all: makeFilterBtn("all", "\u5168\u90E8")
+  };
+  const searchInput = element(doc, "input", "pzn-notes-search");
+  searchInput.type = "search";
+  searchInput.placeholder = "\u641C\u7D22\u63D2\u4EF6\u540D\u79F0\u3001\u4E2D\u6587\u522B\u540D\u6216 ID";
+  searchInput.setAttribute("aria-label", "\u641C\u7D22\u63D2\u4EF6\u6C49\u5316");
+  searchInput.value = state.uiQuery;
+  searchInput.addEventListener("input", () => {
+    state.uiQuery = searchInput.value;
+    renderPlugins();
+  });
+  toolbar.append(filterGroup, searchInput);
+  const uiProgress = element(doc, "div", "pzn-task");
+  const uiProgressText = element(doc, "span");
+  uiProgressText.setAttribute("role", "status");
+  const cancelBtn = element(doc, "button", "pzn-text-button", "\u53D6\u6D88");
+  cancelBtn.type = "button";
+  cancelBtn.addEventListener("click", () => ui.cancel());
+  uiProgress.append(uiProgressText, cancelBtn);
+  uiProgress.hidden = true;
+  const listSummary = element(doc, "p", "pzn-notes-summary", "\u6B63\u5728\u672C\u5730\u8BC6\u522B\u63D2\u4EF6\u754C\u9762\u8BED\u8A00\u2026");
   listSummary.setAttribute("aria-live", "polite");
-  const list2 = element(doc, "div", "ba-plugin-list");
-  pluginsCard.body.append(listSummary, list2);
+  const listGrid = element(doc, "div", "pzn-notes-grid pzn-ui-grid");
+  pluginsCard.body.append(toolbar, uiProgress, listSummary, listGrid);
   let candidates = ui.manifests().filter((m) => ui.getPack(m.id));
   let ready = false;
+  let hiddenChinese = 0;
+  let hiddenUnknown = 0;
   const renderPlugins = () => {
-    list2.replaceChildren();
-    const matching = candidates.filter(
-      (m) => (m.name + " " + m.id).toLowerCase().includes(state.uiQuery.toLowerCase())
-    );
-    if (ready && !matching.length) {
-      list2.append(
-        element(
-          doc,
-          "p",
-          "ba-empty",
-          state.uiQuery ? "\u6CA1\u6709\u5339\u914D\u7684\u63D2\u4EF6\uFF0C\u8BD5\u8BD5\u5176\u4ED6\u540D\u79F0\u3002" : "\u6CA1\u6709\u68C0\u6D4B\u5230\u9700\u8981\u6C49\u5316\u7684\u82F1\u6587\u63D2\u4EF6\u3002"
-        )
-      );
-    }
-    for (const manifest of matching) {
+    if (searchInput.value !== state.uiQuery) searchInput.value = state.uiQuery;
+    const pluginUiRunning = Boolean(ui.busyId && !ui.busyId.startsWith("theme:"));
+    uiProgress.hidden = !pluginUiRunning;
+    uiProgressText.textContent = pluginUiRunning ? ui.progress || "\u6B63\u5728\u6C49\u5316\u63D2\u4EF6\u754C\u9762\u2026" : "";
+    let untranslatedCount = 0;
+    let enabledCount = 0;
+    let disabledCount = 0;
+    const rows = candidates.map((manifest) => {
       const pack = ui.getPack(manifest.id);
+      if (!pack) untranslatedCount++;
+      else if (pack.enabled) enabledCount++;
+      else disabledCount++;
+      const alias = displayAlias(getNote(p.data, manifest.id).alias, manifest.name);
+      return { manifest, pack, alias };
+    });
+    const translatedCount = enabledCount + disabledCount;
+    const resolvedFilter = effectiveUiFilter(state.uiFilter, untranslatedCount);
+    filterButtons.untranslated.textContent = `\u672A\u6C49\u5316 (${untranslatedCount})`;
+    filterButtons.translated.textContent = `\u5DF2\u6C49\u5316 (${translatedCount})`;
+    filterButtons.all.textContent = `\u5168\u90E8 (${candidates.length})`;
+    for (const mode of ["untranslated", "translated", "all"]) {
+      filterButtons[mode].setAttribute("aria-pressed", String(resolvedFilter === mode));
+    }
+    if (ready) {
+      const detailParts = [];
+      if (enabledCount > 0) detailParts.push(`\u4E2D\u6587\u5DF2\u542F\u7528 ${enabledCount}`);
+      if (disabledCount > 0) detailParts.push(`\u5DF2\u6062\u590D\u82F1\u6587 ${disabledCount}`);
+      const detailText = detailParts.length ? `\uFF08${detailParts.join(" \xB7 ")}\uFF09` : "";
+      listSummary.textContent = `\u672A\u6C49\u5316 ${untranslatedCount} \u4E2A\uFF1B\u5DF2\u6C49\u5316 ${translatedCount} \u4E2A${detailText}\uFF1B\u5DF2\u9690\u85CF ${hiddenChinese} \u4E2A\u4E2D\u6587\u6216\u5185\u7F6E\u4E2D\u6587\u652F\u6301\u7684\u63D2\u4EF6${hiddenUnknown ? `\uFF0C${hiddenUnknown} \u4E2A\u672A\u80FD\u786E\u5B9A\u8BED\u8A00` : ""}\u3002\u8BC6\u522B\u53EA\u5728\u672C\u5730\u8FDB\u884C\u3002`;
+    }
+    listGrid.replaceChildren();
+    const query = state.uiQuery.trim().toLowerCase();
+    const matching = rows.filter(({ pack }) => {
+      if (resolvedFilter === "untranslated") return !pack;
+      if (resolvedFilter === "translated") return Boolean(pack);
+      return true;
+    }).filter(({ manifest, alias }) => {
+      if (!query) return true;
+      return `${manifest.name}
+${manifest.id}
+${alias}`.toLowerCase().includes(query);
+    }).sort((a, b) => {
+      if (Boolean(a.pack) !== Boolean(b.pack)) return a.pack ? 1 : -1;
+      return a.manifest.name.localeCompare(b.manifest.name);
+    });
+    if (!matching.length && (ready || query || state.uiFilter !== "auto")) {
+      const emptyText = candidates.length === 0 ? "\u6CA1\u6709\u68C0\u6D4B\u5230\u9700\u8981\u6C49\u5316\u7684\u82F1\u6587\u63D2\u4EF6\u3002" : query ? "\u6CA1\u6709\u5339\u914D\u7684\u63D2\u4EF6\uFF0C\u8BD5\u8BD5\u5176\u4ED6\u540D\u79F0\u6216 ID\u3002" : resolvedFilter === "untranslated" ? "\u5168\u90E8\u5F85\u6C49\u5316\u82F1\u6587\u63D2\u4EF6\u5747\u5DF2\u751F\u6210\u4E2D\u6587\u8BCD\u5178\u3002" : resolvedFilter === "translated" ? "\u6682\u672A\u4FDD\u5B58\u4EFB\u4F55\u63D2\u4EF6\u7684\u754C\u9762\u4E2D\u6587\u8BCD\u5178\u3002" : "\u5F53\u524D\u7B5B\u9009\u4E0B\u6CA1\u6709\u53EF\u663E\u793A\u7684\u63D2\u4EF6\u3002";
+      listGrid.append(element(doc, "p", "ba-empty", emptyText));
+      return;
+    }
+    for (const { manifest, pack, alias } of matching) {
       const count = pack ? Object.keys(pack.strings).length : 0;
-      const desc = ui.busyId === manifest.id ? ui.progress : !pack ? "\u672A\u6C49\u5316" : `${pack.enabled ? "\u4E2D\u6587\u5DF2\u542F\u7528" : "\u5DF2\u6062\u590D\u82F1\u6587"} \xB7 \u5DF2\u4FDD\u5B58 ${count} \u6761${pack.version !== manifest.version ? " \xB7 \u63D2\u4EF6\u7248\u672C\u53D8\u5316\uFF0C\u53EF\u8865\u7FFB" : ""}`;
-      const row = new import_obsidian17.Setting(list2).setName(manifest.name).setDesc(desc);
-      row.addButton(
-        (b) => b.setButtonText(pack ? "\u8865\u7FFB\u65B0\u589E" : "\u6C49\u5316").setDisabled(ui.hasConflict() || !!ui.busyId || state.isServiceBusy() || Boolean(p.activeRun)).onClick(async () => {
-          const job = ui.translatePlugin(manifest.id, () => renderPlugins());
+      const isThisRunning = ui.busyId === manifest.id;
+      const statusKey = !pack ? "untranslated" : pack.enabled ? "enabled" : "disabled";
+      const badgeLabel = !pack ? "\u672A\u6C49\u5316" : pack.enabled ? "\u4E2D\u6587\u5DF2\u542F\u7528" : "\u5DF2\u6062\u590D\u82F1\u6587";
+      const badgeClass = !pack ? "pzn-note-badge is-missing" : pack.enabled ? "pzn-note-badge is-enabled" : "pzn-note-badge";
+      const tile = element(doc, "article", "pzn-note-tile pzn-ui-tile");
+      tile.dataset.status = statusKey;
+      tile.dataset.pluginId = manifest.id;
+      const head = element(doc, "div", "pzn-note-tile-head");
+      const nameEl = element(doc, "div", "pzn-note-tile-name", manifest.name || manifest.id);
+      nameEl.title = `${manifest.name} (${manifest.id})`;
+      const badge = element(doc, "span", badgeClass, badgeLabel);
+      head.append(nameEl, badge);
+      const body = element(doc, "div", "pzn-note-tile-body");
+      if (alias) {
+        const aliasEl = element(doc, "div", "pzn-note-tile-alias", alias);
+        aliasEl.title = alias;
+        body.append(aliasEl);
+      }
+      const descText = isThisRunning ? ui.progress || "\u6B63\u5728\u6C49\u5316\u754C\u9762\u2026" : !pack ? "\u672A\u6C49\u5316 \xB7 \u70B9\u51FB\u6C49\u5316\u5C06\u626B\u63CF\u5E76\u7FFB\u8BD1\u754C\u9762" : `\u5DF2\u4FDD\u5B58 ${count} \u6761\u8BCD\u6761`;
+      const descEl = element(doc, "p", !pack && !isThisRunning ? "pzn-note-tile-desc is-missing" : "pzn-note-tile-desc", descText);
+      descEl.title = descText;
+      body.append(descEl);
+      if (pack && pack.version !== manifest.version && !isThisRunning) {
+        body.append(element(doc, "span", "pzn-note-tile-hint", "\u63D2\u4EF6\u7248\u672C\u53D8\u5316\uFF0C\u53EF\u8865\u7FFB"));
+      }
+      const actions = element(doc, "div", "pzn-note-tile-actions");
+      const translateBtn = element(
+        doc,
+        "button",
+        "",
+        isThisRunning ? "\u6C49\u5316\u4E2D\u2026" : pack ? "\u8865\u7FFB\u65B0\u589E" : "\u6C49\u5316"
+      );
+      translateBtn.type = "button";
+      translateBtn.disabled = ui.hasConflict() || !!ui.busyId || state.isServiceBusy() || Boolean(p.activeRun);
+      translateBtn.addEventListener("click", async () => {
+        const job = ui.translatePlugin(manifest.id, () => renderPlugins());
+        renderPlugins();
+        try {
+          const r = await job;
+          new import_obsidian17.Notice(`${manifest.name}\uFF1A\u5DF2\u4FDD\u5B58 ${r.total} \u6761\uFF0C\u65B0\u589E\u7FFB\u8BD1 ${r.translated} \u6761`);
+        } catch (e) {
+          new import_obsidian17.Notice(e.message);
+        } finally {
           renderPlugins();
+        }
+      });
+      actions.append(translateBtn);
+      if (pack) {
+        const toggleBtn = element(doc, "button", "", pack.enabled ? "\u6062\u590D\u82F1\u6587" : "\u542F\u7528\u4E2D\u6587");
+        toggleBtn.type = "button";
+        toggleBtn.disabled = ui.hasConflict() || !!ui.busyId || Boolean(p.activeRun);
+        toggleBtn.addEventListener("click", async () => {
           try {
-            const r = await job;
-            new import_obsidian17.Notice(`${manifest.name}\uFF1A\u5DF2\u4FDD\u5B58 ${r.total} \u6761\uFF0C\u65B0\u589E\u7FFB\u8BD1 ${r.translated} \u6761`);
+            await ui.setEnabled(manifest.id, !pack.enabled);
+            renderPlugins();
           } catch (e) {
             new import_obsidian17.Notice(e.message);
-          } finally {
-            renderPlugins();
           }
-        })
-      );
-      if (pack) {
-        row.addButton(
-          (b) => b.setButtonText(pack.enabled ? "\u6062\u590D\u82F1\u6587" : "\u542F\u7528\u4E2D\u6587").setDisabled(ui.hasConflict() || !!ui.busyId || Boolean(p.activeRun)).onClick(async () => {
-            try {
-              await ui.setEnabled(manifest.id, !pack.enabled);
-              renderPlugins();
-            } catch (e) {
-              new import_obsidian17.Notice(e.message);
-            }
-          })
-        );
+        });
+        actions.append(toggleBtn);
       }
-    }
-    if (ui.busyId && !ui.busyId.startsWith("theme:")) {
-      new import_obsidian17.Setting(list2).setName("\u6C49\u5316\u8FDB\u884C\u4E2D").setDesc(ui.progress).addButton((b) => b.setButtonText("\u53D6\u6D88").onClick(() => ui.cancel()));
+      tile.append(head, body, actions);
+      listGrid.append(tile);
     }
   };
-  search.addText(
-    (t) => t.setPlaceholder("\u63D2\u4EF6\u540D\u79F0\u6216 ID").setValue(state.uiQuery).onChange((v) => {
-      state.uiQuery = v;
-      renderPlugins();
-    })
-  );
   renderPlugins();
   void ui.englishPlugins().then((result) => {
     if (!listSummary.isConnected) return;
     candidates = result.visible;
+    hiddenChinese = result.chinese;
+    hiddenUnknown = result.unknown;
     ready = true;
-    listSummary.textContent = `\u663E\u793A ${candidates.length} \u4E2A\u82F1\u6587\u6216\u5DF2\u6C49\u5316\u63D2\u4EF6\uFF1B\u5DF2\u9690\u85CF ${result.chinese} \u4E2A\u4E2D\u6587\u6216\u5185\u7F6E\u4E2D\u6587\u652F\u6301\u7684\u63D2\u4EF6${result.unknown ? `\uFF0C${result.unknown} \u4E2A\u672A\u80FD\u786E\u5B9A\u8BED\u8A00` : ""}\u3002\u8BC6\u522B\u53EA\u5728\u672C\u5730\u8FDB\u884C\u3002`;
     renderPlugins();
   });
   const help = ctx.section(panel, "ui-help", "\u4F7F\u7528\u8BF4\u660E", "\u4E86\u89E3\u6C49\u5316\u8303\u56F4\u3001\u8BCD\u5178\u4FDD\u5B58\u4E0E\u539F\u6587\u4FDD\u62A4\u3002");
@@ -12808,8 +13158,11 @@ var ChineseNotesSettings = class extends import_obsidian20.PluginSettingTab {
   manual = /* @__PURE__ */ new Set();
   opened = /* @__PURE__ */ new Map();
   uiQuery = "";
-  messages = { translation: "", ai: "" };
-  notesSummary = "";
+  uiFilter = "auto";
+  notesQuery = "";
+  notesFilter = "auto";
+  notesMessage = "";
+  notesError = false;
   manifests = null;
   mode = "service";
   serviceBusy = false;
@@ -12908,6 +13261,7 @@ var ChineseNotesSettings = class extends import_obsidian20.PluginSettingTab {
       owner: this.owner,
       section: (el, id, title, description, initial = false) => createCollapsibleSection(el, this.opened, id, title, description, initial),
       card: (el, title, description = "") => createCard(el, title, description),
+      collapsibleCard: (el, id, title, description = "", initial = true) => createCollapsibleCard(el, this.opened, id, title, description, initial),
       statusCard: (el) => createStatusCard(el),
       refreshUI: () => this.refreshUI()
     };
@@ -12928,10 +13282,6 @@ var ChineseNotesSettings = class extends import_obsidian20.PluginSettingTab {
     const header = element(doc, "header", "pzn-header");
     const heading = new import_obsidian20.Setting(header).setName("Amos Extension Manager").setHeading();
     heading.settingEl.classList.add("pzn-title");
-    const headerActions = element(doc, "div", "pzn-header-actions");
-    const listButton = button(headerActions, "\u67E5\u770B\u63D2\u4EF6\u5217\u8868 \u2197", () => this.owner.openPluginList(), "pzn-text-button");
-    const helpButton = button(headerActions, "\u5E2E\u52A9\u4E0E\u989D\u5EA6\u8BF4\u660E", () => showHelpModal(this.owner), "pzn-text-button");
-    header.append(headerActions);
     root.append(header);
     const tabs = element(doc, "div", "pzn-mode-tabs");
     tabs.setAttribute("role", "tablist");
@@ -12978,16 +13328,48 @@ var ChineseNotesSettings = class extends import_obsidian20.PluginSettingTab {
       set uiQuery(v) {
         settingsTab.uiQuery = v;
       },
+      get uiFilter() {
+        return settingsTab.uiFilter;
+      },
+      set uiFilter(v) {
+        settingsTab.uiFilter = v;
+      },
       isServiceBusy: () => settingsTab.serviceBusy
     });
-    const notesRefs = renderNotesPanel(panels.notes, ctx, (mode) => void this.runBatch(mode));
+    const notesRefs = renderNotesPanel(
+      panels.notes,
+      ctx,
+      {
+        get query() {
+          return settingsTab.notesQuery;
+        },
+        set query(v) {
+          settingsTab.notesQuery = v;
+        },
+        get filter() {
+          return settingsTab.notesFilter;
+        },
+        set filter(v) {
+          settingsTab.notesFilter = v;
+        },
+        get message() {
+          return settingsTab.notesMessage;
+        },
+        set message(v) {
+          settingsTab.notesMessage = v;
+        }
+      },
+      {
+        onRunBatch: (mode) => void this.runBatch(mode),
+        onRunOne: (id, name, mode) => void this.runOneNote(id, name, mode),
+        onFilterOrQueryChange: () => this.refreshUI()
+      }
+    );
     const fingertipControls = renderFingertipPanel(panels.fingertip, ctx);
     renderWindowPanel(panels.window, ctx);
     this.refs = {
       root,
       heading,
-      listButton,
-      helpButton,
       tabs,
       leads,
       panels,
@@ -13006,14 +13388,15 @@ var ChineseNotesSettings = class extends import_obsidian20.PluginSettingTab {
       this.tabsResizeObserver = new ResizeObs(() => this.centerActiveTab(false));
       this.tabsResizeObserver.observe(tabs);
     }
+    this.notesError = false;
     this.owner.installedManifests().then((manifests) => {
       if (this.refs?.root !== root) return;
       this.manifests = manifests;
-      this.notesSummary = `\u5DF2\u5B89\u88C5 ${manifests.length} \u4E2A\u63D2\u4EF6 \xB7 \u663E\u793A\u4F18\u5148\u7EA7\uFF1A\u4E2A\u4EBA\u5907\u6CE8 > \u751F\u6210\u7F13\u5B58 > \u5185\u7F6E\u8D44\u6599\uFF0C\u4E2A\u4EBA\u5907\u6CE8\u4E0D\u4F1A\u88AB\u81EA\u52A8\u8986\u76D6\u3002`;
+      this.notesError = false;
       this.refreshUI();
     }).catch(() => {
       if (this.refs?.root !== root) return;
-      this.notesSummary = "\u8BFB\u53D6\u63D2\u4EF6\u6E05\u5355\u5931\u8D25\uFF0C\u8BF7\u91CD\u65B0\u6253\u5F00\u8BBE\u7F6E\u3002";
+      this.notesError = true;
       this.refreshUI();
     });
   }
@@ -13028,17 +13411,35 @@ var ChineseNotesSettings = class extends import_obsidian20.PluginSettingTab {
       tab.setAttribute("aria-selected", String(this.mode === mode));
       tab.tabIndex = this.mode === mode ? 0 : -1;
     }
+    const notesLead = this.notesError ? "\u8BFB\u53D6\u63D2\u4EF6\u6E05\u5355\u5931\u8D25\uFF0C\u8BF7\u91CD\u65B0\u6253\u5F00\u8BBE\u7F6E\u3002" : !this.manifests ? "\u6B63\u5728\u8BFB\u53D6\u63D2\u4EF6\u6E05\u5355\u2026" : (() => {
+      const missing = this.manifests.filter((m) => analyzePluginNote(p.data, m).needsNote).length;
+      const covered = this.manifests.length - missing;
+      return `\u5DF2\u5B89\u88C5 ${this.manifests.length} \u4E2A\u63D2\u4EF6\uFF08\u5F85\u8865\u5168 ${missing} \u4E2A \xB7 \u5DF2\u6709\u4E2D\u6587\u8BD1\u6CE8 ${covered} \u4E2A\uFF09\xB7 \u663E\u793A\u4F18\u5148\u7EA7\uFF1A\u4E2A\u4EBA\u5907\u6CE8 > \u751F\u6210\u7F13\u5B58 > \u5185\u7F6E\u8D44\u6599 > \u539F\u751F\u4E2D\u6587\uFF0C\u4E2A\u4EBA\u5907\u6CE8\u4E0D\u4F1A\u88AB\u81EA\u52A8\u8986\u76D6\u3002`;
+    })();
     const overviews = {
       service: "\u7EDF\u4E00\u914D\u7F6E AI \u4E0E\u673A\u5668\u7FFB\u8BD1\u670D\u52A1\u3002AI \u670D\u52A1\u53EF\u7528\u4E8E\u300C\u63D2\u4EF6\u754C\u9762\u6C49\u5316\u300D\u300C\u63D2\u4EF6\u8BD1\u6CE8\u300D\u4E0E\u300C\u5212\u8BCD\u67E5\u8BD1\u300D\u6574\u53E5\u7FFB\u8BD1\uFF1BDeepL / DeepLX \u53EF\u7528\u4E8E\u300C\u63D2\u4EF6\u754C\u9762\u6C49\u5316\u300D\u4E0E\u300C\u5212\u8BCD\u67E5\u8BD1\u300D\u6574\u53E5\u7FFB\u8BD1\u3002",
       ui: "\u6309\u9700\u5C06\u82F1\u6587\u63D2\u4EF6\u754C\u9762\u548C\u5F53\u524D\u4E3B\u9898\u7684 Style Settings \u6C49\u5316\u4E3A\u7B80\u4F53\u4E2D\u6587\uFF0C\u8BCD\u5178\u4FDD\u5B58\u5728\u672C\u673A\u79BB\u7EBF\u590D\u7528\u3002",
-      notes: this.notesSummary || "\u6B63\u5728\u8BFB\u53D6\u63D2\u4EF6\u6E05\u5355\u2026",
+      notes: notesLead,
       fingertip: "\u6309\u4F4F Ctrl \u6216\u76F4\u63A5\u5212\u9009\u6587\u672C\uFF1A\u82F1\u6587\u5355\u8BCD\u4E0E\u77ED\u8BED\uFF0848 \u5B57\u7B26\u5185\u4E14\u4E0D\u8D85\u8FC7 3 \u8BCD\uFF09\u8C03\u7528\u6709\u9053\u8BCD\u5178\uFF0C\u67E5\u65E0\u7ED3\u679C\u6216\u957F\u53E5/\u6BB5\u843D\uFF082000 \u5B57\u7B26\u5185\uFF09\u81EA\u52A8\u6574\u53E5\u7FFB\u8BD1\u3002",
       window: "\u8BB0\u4F4F\u8BBE\u7F6E\u7A97\u53E3\u5C3A\u5BF8\uFF0C\u5E76\u8C03\u8282\u5185\u5BB9\u533A\u4E0E\u5DE6\u4FA7\u5BFC\u822A\u680F\u5BBD\u5EA6\u3002\u5BBD\u5EA6\u6863\u4F4D\u5373\u65F6\u751F\u6548\uFF1B\u9ED8\u8BA4\u5C3A\u5BF8\u4E0E\u91CD\u7F6E\u8BB0\u5FC6\u5728\u91CD\u65B0\u6253\u5F00\u8BBE\u7F6E\u7A97\u53E3\u540E\u751F\u6548\u3002"
     };
     for (const [mode, lead] of Object.entries(r.leads)) {
       lead.textContent = overviews[mode];
     }
-    refreshNotesPanel(r, p, this.manifests, this.messages, busy);
+    refreshNotesPanel(
+      r,
+      p,
+      this.manifests,
+      {
+        query: this.notesQuery,
+        filter: this.notesFilter,
+        message: this.notesMessage
+      },
+      busy,
+      {
+        onRunOne: (id, name, mode) => void this.runOneNote(id, name, mode)
+      }
+    );
     if (r.serviceSummary) {
       const activeServiceDef = providerFor(p.data.settings.provider || "deepseek");
       r.serviceSummary.textContent = `\u5F53\u524D\u751F\u6548\uFF1A${activeServiceDef.name}`;
@@ -13049,16 +13450,31 @@ var ChineseNotesSettings = class extends import_obsidian20.PluginSettingTab {
     r.renderFingertip?.();
   }
   async runBatch(mode) {
-    this.messages[mode] = "\u51C6\u5907\u8BFB\u53D6\u63D2\u4EF6\u8D44\u6599\u2026";
+    this.notesMessage = "\u51C6\u5907\u8BFB\u53D6\u63D2\u4EF6\u8D44\u6599\u2026";
     this.refreshUI();
     try {
       if (mode === "ai" && !this.owner.isAIReady()) {
         throw new Error("\u5C1A\u672A\u914D\u7F6E\u6216\u9A8C\u8BC1 AI \u670D\u52A1\uFF0C\u8BF7\u5148\u5728\u300CAI\u5F15\u64CE\u914D\u7F6E\u300D\u4FDD\u5B58\u5E76\u6D4B\u8BD5\u3002");
       }
       const result = await this.owner.generateBatch(mode, () => this.refreshUI());
-      this.messages[mode] = `\u5DF2\u5904\u7406 ${result.done} \u4E2A\u63D2\u4EF6\u7684\u540D\u79F0\u4E0E\u7528\u9014\u8BF4\u660E\u3002`;
+      this.notesMessage = `\u5DF2\u5904\u7406 ${result.done} \u4E2A\u63D2\u4EF6\u7684\u540D\u79F0\u4E0E\u7528\u9014\u8BF4\u660E\u3002`;
     } catch (error) {
-      this.messages[mode] = error.message;
+      this.notesMessage = error.message;
+    } finally {
+      this.refreshUI();
+    }
+  }
+  async runOneNote(id, name, mode) {
+    this.notesMessage = `\u6B63\u5728\u5904\u7406\u300C${name}\u300D\u7684\u4E2D\u6587\u8BD1\u6CE8\u2026`;
+    this.refreshUI();
+    try {
+      if (mode === "ai" && !this.owner.isAIReady()) {
+        throw new Error("\u5C1A\u672A\u914D\u7F6E\u6216\u9A8C\u8BC1 AI \u670D\u52A1\uFF0C\u8BF7\u5148\u5728\u300CAI\u5F15\u64CE\u914D\u7F6E\u300D\u4FDD\u5B58\u5E76\u6D4B\u8BD5\u3002");
+      }
+      await this.owner.generateOne(id, mode);
+      this.notesMessage = `\u5DF2\u66F4\u65B0\u300C${name}\u300D\u7684\u4E2D\u6587\u8BD1\u6CE8\u3002`;
+    } catch (error) {
+      this.notesMessage = error.message;
     } finally {
       this.refreshUI();
     }
@@ -14345,7 +14761,6 @@ var PluginChineseNotes = class extends import_obsidian24.Plugin {
         getEditors: () => this.editors,
         installedManifests: () => this.installedManifests(),
         saveManagement: (change) => this.saveManagement(change),
-        openNoteEditor: (id, originalName) => this.openNoteEditor(id, originalName),
         openGroupManager: () => this.openGroupManager(),
         openReleaseNotes: (id) => this.openReleaseNotes(id),
         openPluginSettings: (id) => this.openPluginSettings(id)
@@ -14515,11 +14930,6 @@ var PluginChineseNotes = class extends import_obsidian24.Plugin {
     settings.openTabById(this.manifest.id);
     if (targetMode) this.settingsTab?.setMode(targetMode);
     if (configure) this.settingsTab?.openConfiguration();
-  }
-  openPluginList() {
-    const settings = this.app.setting;
-    if (typeof settings?.openTabById === "function") settings.openTabById("community-plugins");
-    else new import_obsidian24.Notice("\u8BF7\u6253\u5F00\u8BBE\u7F6E \u2192 \u7B2C\u4E09\u65B9\u63D2\u4EF6\uFF0C\u67E5\u770B\u4E2D\u6587\u8BF4\u660E");
   }
   openPluginSettings(id) {
     const settings = this.app.setting;

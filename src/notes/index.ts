@@ -6,6 +6,7 @@ export {
   HAN,
   LIMITS,
   aiNote,
+  analyzePluginNote,
   chunks,
   displayAlias,
   displayDescription,
@@ -16,5 +17,7 @@ export {
   needsTranslation,
   translatedText,
   validText,
+  type NoteStatusKind,
+  type PluginNoteAnalysis,
 } from "./model";
-export { NoteEditor, showHelpModal, type NoteEditorHost } from "./note-editor-modal";
+export { NoteEditor, type NoteEditorHost } from "./note-editor-modal";

@@ -444,7 +444,7 @@ export class NotesGenerator {
         await this.generate(manifest, mode, run);
         done++;
       }
-      progress(`已补全 ${done} 个插件，已保存。点击“查看插件列表”查看结果。`);
+      progress(`已补全 ${done} 个插件，已保存，可在「第三方插件」列表中查看结果。`);
       return { done, total: missing.length };
     } catch (error) {
       progress(`已完成 ${done} 个。${(error as Error).message}`);

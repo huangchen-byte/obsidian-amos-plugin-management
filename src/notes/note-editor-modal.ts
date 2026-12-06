@@ -154,27 +154,3 @@ export class NoteEditor extends Modal {
     this.contentEl.replaceChildren();
   }
 }
-
-export function showHelpModal(owner: { app: App; editors: Set<Modal> }): void {
-  const modal = new Modal(owner.app);
-  modal.setTitle("帮助与额度说明");
-  modal.onOpen = () => {
-    modal.modalEl.classList.add("pzn-modal");
-    modal.contentEl.dataset.baIgnore = "";
-    const doc = modal.contentEl.ownerDocument;
-    for (const text of [
-      "免费补全会补全缺少的中文名称和说明。名称采用机器直译，品牌名可能保留原文；全部齐全时无需重复操作，可从页面右上角查看插件列表。",
-      "AI 生成名称与说明依据插件介绍和公开作者资料。AI 服务可用于「插件界面汉化」「插件译注」与「划词查译」整句翻译；DeepL / DeepLX 可用于「插件界面汉化」与「划词查译」整句翻译（不支持生成插件译注）。保存并测试只验证连接，不会启动批量任务；测试和生成可能产生接口费用。",
-      "免费服务由 MyMemory 提供，匿名额度每天 5,000 字符；本插件按每库每天 4,500 字符保护（按 UTC 自然日重置）。额度用完时保留已有结果。",
-      "只发送插件名称、介绍和必要的公开 README 节选，不发送笔记内容。密钥保存到 Obsidian 密钥存储。你的个人备注始终优先。",
-    ]) {
-      modal.contentEl.append(element(doc, "p", "pzn-help-paragraph", text));
-    }
-  };
-  modal.onClose = () => {
-    owner.editors.delete(modal);
-    modal.contentEl.replaceChildren();
-  };
-  owner.editors.add(modal);
-  modal.open();
-}

@@ -103,14 +103,12 @@ describe("PluginCardManager 卡片 DOM 挂载、更新与彻底卸载", () => {
       ]);
       const openReleaseNotes = vi.fn();
       const openPluginSettings = vi.fn();
-      const openNoteEditor = vi.fn();
       const saveManagement = vi.fn(async () => {});
       const cards = new PluginCardManager({
         app: app as never,
         getData: () => plugin.data,
         getCatalog: () => catalog,
         getEditors: () => plugin.editors,
-        openNoteEditor,
         openReleaseNotes,
         openPluginSettings,
         saveManagement,
@@ -122,6 +120,7 @@ describe("PluginCardManager 卡片 DOM 挂载、更新与彻底卸载", () => {
       cards.updateRow(mount, { dataview: "0.5.70" });
 
       expect(row.classList.contains("pzn-numbered-row")).toBe(true);
+      expect(row.querySelector(".pzn-edit")).toBeNull();
       expect(mount.alias.textContent).toBe("笔记数据查询");
       expect(mount.version.textContent).toBe("v0.5.68");
       expect(mount.updateChip.textContent).toBe("↑ v0.5.70");
@@ -136,14 +135,20 @@ describe("PluginCardManager 卡片 DOM 挂载、更新与彻底卸载", () => {
       expect(openReleaseNotes).toHaveBeenCalledWith("dataview");
       mount.gear.click();
       expect(openPluginSettings).toHaveBeenCalledWith("dataview");
-      mount.edit.click();
-      expect(openNoteEditor).toHaveBeenCalledWith("dataview", "Dataview");
 
       // Unmount must restore original description and leave zero .pzn-* elements including .pzn-card-update
       cards.unmount(row, mount);
       expect(cards.mounts.size).toBe(0);
       expect(row.classList.contains("pzn-numbered-row")).toBe(false);
       expect(row.querySelector(".setting-item-info > .setting-item-description")?.textContent).toBe("Query your vault.");
+      expect(row.querySelectorAll('[class*="pzn-"]').length).toBe(0);
+
+      // 无中文说明且无内置资料时，占位文案不再引导内联编辑按钮，而是引导去设置页「插件译注」
+      row.dataset.pluginId = "unknown-plugin";
+      const missingMount = cards.mountRow(row)!;
+      cards.updateRow(missingMount, {});
+      expect(missingMount.description.textContent).toContain("「插件译注」");
+      cards.unmount(row, missingMount);
       expect(row.querySelectorAll('[class*="pzn-"]').length).toBe(0);
     } finally {
       container.remove();
@@ -235,7 +240,6 @@ describe("PluginListEnhancer 工具栏筛选、侧栏增强、跨文档释放与
       getEditors: () => plugin.editors,
       installedManifests: async () => [],
       saveManagement: async () => {},
-      openNoteEditor: () => {},
       openGroupManager: () => {},
       openReleaseNotes: () => {},
       openPluginSettings: () => {},

@@ -3,12 +3,15 @@ import { beforeEach, describe, expect, test } from "vitest";
 import { BUILTINS } from "../src/builtins";
 import {
   aiNote,
+  analyzePluginNote,
   chunks,
   displayAlias,
   displayDescription,
   fingerprint,
   getNote,
   installedManifests,
+  isChineseDescription,
+  needsAIAnalysis,
   needsTranslation,
 } from "../src/notes";
 import { defaultProfile, settingsSignature } from "../src/services";
@@ -372,5 +375,122 @@ describe("AI 连接验证、免费额度保护与简介生成", () => {
     expect(needsTranslation(data, { id: "new-chinese", name: "中文插件", description: "中文介绍。" })).toBe(false);
     data.entries["new-chinese"] = { alias: "", description: "" };
     expect(needsTranslation(data, { id: "new-chinese", name: "English", description: "English" })).toBe(false);
+  });
+
+  test("analyzePluginNote 统一识别已有中文来源，避免内置/原生/已有缓存插件重复触发批量生成", async () => {
+    expect(isChineseDescription("为 Obsidian 提供 Markdown / YAML Frontmatter 增强管理功能。")).toBe(true);
+    expect(isChineseDescription("Support Chinese (中文) and English markdown editing in Obsidian vault.")).toBe(false);
+
+    const data = parseData(null);
+    data.entries.customPlugin = { alias: "我的插件", description: "自定义备注。" };
+    data.cache.aiPlugin = {
+      alias: "AI 插件",
+      description: "由 AI 生成的中文说明。",
+      kind: "ai",
+      fingerprint: "old-fp",
+      source: "https://github.com/example/ai",
+      createdAt: 1,
+      model: "gpt",
+      warning: "",
+    };
+    data.cache.freeBrandPlugin = {
+      alias: "",
+      description: "通过免费翻译保留的品牌名说明。",
+      kind: "translation",
+      fingerprint: "free-fp",
+      source: "本地插件介绍",
+      createdAt: 1,
+      model: "",
+      warning: "",
+    };
+
+    const customAnalysis = analyzePluginNote(data, {
+      id: "customPlugin",
+      name: "Custom Plugin",
+      description: "English description",
+      version: "1.0.0",
+    });
+    expect(customAnalysis.status).toBe("custom");
+    expect(customAnalysis.needsNote).toBe(false);
+
+    const aiAnalysis = analyzePluginNote(data, {
+      id: "aiPlugin",
+      name: "AI Plugin",
+      description: "English description",
+      version: "2.0.0",
+    });
+    expect(aiAnalysis.status).toBe("ai");
+    expect(aiAnalysis.needsNote).toBe(false);
+    expect(aiAnalysis.staleCache).toBe(true);
+    expect(needsAIAnalysis(data, { id: "aiPlugin", name: "AI Plugin", description: "English description", version: "2.0.0" })).toBe(false);
+
+    const freeAnalysis = analyzePluginNote(data, {
+      id: "freeBrandPlugin",
+      name: "BrandTool",
+      description: "Brand tool for notes.",
+      version: "1.0.0",
+    });
+    expect(freeAnalysis.status).toBe("translation");
+    expect(freeAnalysis.needsNote).toBe(false);
+    expect(needsTranslation(data, { id: "freeBrandPlugin", name: "BrandTool", description: "Brand tool for notes." })).toBe(false);
+    expect(needsAIAnalysis(data, { id: "freeBrandPlugin", name: "BrandTool", description: "Brand tool for notes.", version: "1.0.0" })).toBe(false);
+
+    const builtinAnalysis = analyzePluginNote(data, {
+      id: "dataview",
+      name: "Dataview",
+      description: "Query your Obsidian notes.",
+      version: "0.5.0",
+    });
+    expect(builtinAnalysis.status).toBe("builtin");
+    expect(builtinAnalysis.needsNote).toBe(false);
+    expect(needsAIAnalysis(data, { id: "dataview", name: "Dataview", description: "Query your Obsidian notes.", version: "0.5.0" })).toBe(false);
+
+    const nativeAnalysis = analyzePluginNote(data, {
+      id: "native-zh",
+      name: "NativeHelper",
+      description: "为 Obsidian 提供自动格式化与 Markdown 表格对齐功能。",
+      version: "1.0.0",
+    });
+    expect(nativeAnalysis.status).toBe("native");
+    expect(nativeAnalysis.needsNote).toBe(false);
+    expect(needsAIAnalysis(data, { id: "native-zh", name: "NativeHelper", description: "为 Obsidian 提供自动格式化与 Markdown 表格对齐功能。", version: "1.0.0" })).toBe(false);
+
+    const missingAnalysis = analyzePluginNote(data, {
+      id: "unknown-en",
+      name: "Unknown En",
+      description: "Pure English plugin description.",
+      version: "1.0.0",
+    });
+    expect(missingAnalysis.status).toBe("missing");
+    expect(missingAnalysis.needsNote).toBe(true);
+    expect(needsAIAnalysis(data, { id: "unknown-en", name: "Unknown En", description: "Pure English plugin description.", version: "1.0.0" })).toBe(true);
+
+    // generateBatch("ai") 仅处理真正缺少中文译注的插件
+    const host = createTestHost();
+    host.plugin.data.settings = {
+      provider: "custom",
+      endpoint: "https://example.com/v1/chat/completions",
+      model: "sample-model",
+      secretId: "k",
+      plan: "free",
+    };
+    host.secrets.set("k", "sk");
+    host.plugin.data.entries.customPlugin = data.entries.customPlugin;
+    host.plugin.data.cache.freeBrandPlugin = data.cache.freeBrandPlugin;
+    host.plugin.installedManifests = async () => [
+      { id: "customPlugin", name: "Custom", description: "En", version: "1.0", path: ".obsidian/plugins/customPlugin/manifest.json" },
+      { id: "dataview", name: "Dataview", description: "Query notes", version: "0.5", path: ".obsidian/plugins/dataview/manifest.json" },
+      { id: "freeBrandPlugin", name: "BrandTool", description: "En", version: "1.0", path: ".obsidian/plugins/freeBrandPlugin/manifest.json" },
+      { id: "native-zh", name: "Native", description: "这是用于 Obsidian 的中文插件说明。", version: "1.0", path: ".obsidian/plugins/native-zh/manifest.json" },
+      { id: "unknown-en", name: "Unknown En", description: "English desc", version: "1.0", path: ".obsidian/plugins/unknown-en/manifest.json" },
+    ];
+    const generatedIds: string[] = [];
+    host.plugin.notes.generate = async (manifest) => {
+      generatedIds.push(manifest.id);
+      return {} as never;
+    };
+    const batchAi = await host.plugin.generateBatch("ai");
+    expect(generatedIds).toEqual(["unknown-en"]);
+    expect(batchAi.done).toBe(1);
   });
 });

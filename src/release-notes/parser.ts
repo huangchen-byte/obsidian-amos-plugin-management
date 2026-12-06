@@ -68,7 +68,7 @@ export function rowUpdateButton(row: Element): HTMLButtonElement | null {
   const control = row.querySelector(".setting-item-control");
   if (!control) return null;
   for (const button of control.querySelectorAll("button")) {
-    if (button.matches(".pzn-card-settings, .pzn-edit, .pzn-manager")) continue;
+    if (button.matches(".pzn-card-settings, .pzn-manager")) continue;
     if (UPDATE_BUTTON_TEXT.test((button.textContent || "").trim())) return button;
   }
   return null;

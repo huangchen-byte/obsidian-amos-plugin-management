@@ -52,7 +52,6 @@ export interface ListEnhancerHost {
   getEditors(): Set<Modal>;
   installedManifests(): Promise<InstalledManifestInfo[]>;
   saveManagement(change: (current: ManagementConfig) => ManagementConfig): Promise<void>;
-  openNoteEditor(id: string, originalName: string): void;
   openGroupManager(): void;
   openReleaseNotes(id: string): void;
   openPluginSettings(id: string): void;
@@ -77,7 +76,6 @@ export class PluginListEnhancer {
       getData: () => host.getData(),
       getCatalog: () => this.managementCatalog,
       getEditors: () => host.getEditors(),
-      openNoteEditor: (id, name) => host.openNoteEditor(id, name),
       openReleaseNotes: (id) => host.openReleaseNotes(id),
       openPluginSettings: (id) => host.openPluginSettings(id),
       saveManagement: (change) => host.saveManagement(change),

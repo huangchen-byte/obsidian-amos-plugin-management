@@ -1,5 +1,5 @@
 import { PluginSettingTab, Setting, type App, type SettingDefinitionItem } from "obsidian";
-import { showHelpModal } from "../notes";
+import { analyzePluginNote } from "../notes/model";
 import {
   defaultProfile,
   inferProvider,
@@ -11,24 +11,28 @@ import {
 import { element } from "../shared/dom";
 import type { InstalledManifestInfo } from "../shared/types";
 import { renderFingertipPanel } from "./fingertip-panel";
-import { refreshNotesPanel, renderNotesPanel, type NotesPanelRefs } from "./notes-panel";
+import {
+  refreshNotesPanel,
+  renderNotesPanel,
+  type NotesFilterMode,
+  type NotesPanelRefs,
+} from "./notes-panel";
 import { renderServicePanel } from "./service-panel";
 import {
   createCard,
+  createCollapsibleCard,
   createCollapsibleSection,
   createStatusCard,
   type SettingsMode,
   type SettingsPanelContext,
   type SettingsTabHost,
 } from "./types";
-import { renderUiPanel } from "./ui-panel";
+import { renderUiPanel, type UiFilterMode } from "./ui-panel";
 import { renderWindowPanel } from "./window-panel";
 
 interface SettingsRefs extends NotesPanelRefs {
   root: HTMLElement;
   heading: Setting;
-  listButton: HTMLButtonElement;
-  helpButton: HTMLButtonElement;
   tabs: HTMLElement;
   leads: Record<SettingsMode, HTMLElement>;
   panels: Record<SettingsMode, HTMLElement>;
@@ -48,8 +52,11 @@ export class ChineseNotesSettings extends PluginSettingTab {
   manual = new Set<ServiceId>();
   opened = new Map<string, boolean>();
   uiQuery = "";
-  messages = { translation: "", ai: "" };
-  notesSummary = "";
+  uiFilter: UiFilterMode = "auto";
+  notesQuery = "";
+  notesFilter: NotesFilterMode = "auto";
+  notesMessage = "";
+  notesError = false;
   manifests: InstalledManifestInfo[] | null = null;
   mode: SettingsMode = "service";
   serviceBusy = false;
@@ -163,6 +170,8 @@ export class ChineseNotesSettings extends PluginSettingTab {
       section: (el, id, title, description, initial = false) =>
         createCollapsibleSection(el, this.opened, id, title, description, initial),
       card: (el, title, description = "") => createCard(el, title, description),
+      collapsibleCard: (el, id, title, description = "", initial = true) =>
+        createCollapsibleCard(el, this.opened, id, title, description, initial),
       statusCard: (el) => createStatusCard(el),
       refreshUI: () => this.refreshUI(),
     };
@@ -186,10 +195,6 @@ export class ChineseNotesSettings extends PluginSettingTab {
     const header = element(doc, "header", "pzn-header");
     const heading = new Setting(header).setName("Amos Extension Manager").setHeading();
     heading.settingEl.classList.add("pzn-title");
-    const headerActions = element(doc, "div", "pzn-header-actions");
-    const listButton = button(headerActions, "查看插件列表 ↗", () => this.owner.openPluginList(), "pzn-text-button");
-    const helpButton = button(headerActions, "帮助与额度说明", () => showHelpModal(this.owner), "pzn-text-button");
-    header.append(headerActions);
     root.append(header);
 
     const tabs = element(doc, "div", "pzn-mode-tabs");
@@ -247,17 +252,49 @@ export class ChineseNotesSettings extends PluginSettingTab {
       set uiQuery(v: string) {
         settingsTab.uiQuery = v;
       },
+      get uiFilter() {
+        return settingsTab.uiFilter;
+      },
+      set uiFilter(v: UiFilterMode) {
+        settingsTab.uiFilter = v;
+      },
       isServiceBusy: () => settingsTab.serviceBusy,
     });
-    const notesRefs = renderNotesPanel(panels.notes, ctx, (mode) => void this.runBatch(mode));
+    const notesRefs = renderNotesPanel(
+      panels.notes,
+      ctx,
+      {
+        get query() {
+          return settingsTab.notesQuery;
+        },
+        set query(v: string) {
+          settingsTab.notesQuery = v;
+        },
+        get filter() {
+          return settingsTab.notesFilter;
+        },
+        set filter(v: NotesFilterMode) {
+          settingsTab.notesFilter = v;
+        },
+        get message() {
+          return settingsTab.notesMessage;
+        },
+        set message(v: string) {
+          settingsTab.notesMessage = v;
+        },
+      },
+      {
+        onRunBatch: (mode) => void this.runBatch(mode),
+        onRunOne: (id, name, mode) => void this.runOneNote(id, name, mode),
+        onFilterOrQueryChange: () => this.refreshUI(),
+      },
+    );
     const fingertipControls = renderFingertipPanel(panels.fingertip, ctx);
     renderWindowPanel(panels.window, ctx);
 
     this.refs = {
       root,
       heading,
-      listButton,
-      helpButton,
       tabs,
       leads,
       panels,
@@ -279,17 +316,18 @@ export class ChineseNotesSettings extends PluginSettingTab {
       this.tabsResizeObserver = new ResizeObs(() => this.centerActiveTab(false));
       this.tabsResizeObserver.observe(tabs);
     }
+    this.notesError = false;
     this.owner
       .installedManifests()
       .then((manifests) => {
         if (this.refs?.root !== root) return;
         this.manifests = manifests;
-        this.notesSummary = `已安装 ${manifests.length} 个插件 · 显示优先级：个人备注 > 生成缓存 > 内置资料，个人备注不会被自动覆盖。`;
+        this.notesError = false;
         this.refreshUI();
       })
       .catch(() => {
         if (this.refs?.root !== root) return;
-        this.notesSummary = "读取插件清单失败，请重新打开设置。";
+        this.notesError = true;
         this.refreshUI();
       });
   }
@@ -307,11 +345,21 @@ export class ChineseNotesSettings extends PluginSettingTab {
       tab.tabIndex = this.mode === mode ? 0 : -1;
     }
 
+    const notesLead = this.notesError
+      ? "读取插件清单失败，请重新打开设置。"
+      : !this.manifests
+        ? "正在读取插件清单…"
+        : (() => {
+            const missing = this.manifests.filter((m) => analyzePluginNote(p.data, m).needsNote).length;
+            const covered = this.manifests.length - missing;
+            return `已安装 ${this.manifests.length} 个插件（待补全 ${missing} 个 · 已有中文译注 ${covered} 个）· 显示优先级：个人备注 > 生成缓存 > 内置资料 > 原生中文，个人备注不会被自动覆盖。`;
+          })();
+
     const overviews: Record<SettingsMode, string> = {
       service:
         "统一配置 AI 与机器翻译服务。AI 服务可用于「插件界面汉化」「插件译注」与「划词查译」整句翻译；DeepL / DeepLX 可用于「插件界面汉化」与「划词查译」整句翻译。",
       ui: "按需将英文插件界面和当前主题的 Style Settings 汉化为简体中文，词典保存在本机离线复用。",
-      notes: this.notesSummary || "正在读取插件清单…",
+      notes: notesLead,
       fingertip:
         "按住 Ctrl 或直接划选文本：英文单词与短语（48 字符内且不超过 3 词）调用有道词典，查无结果或长句/段落（2000 字符内）自动整句翻译。",
       window:
@@ -321,7 +369,20 @@ export class ChineseNotesSettings extends PluginSettingTab {
       lead.textContent = overviews[mode];
     }
 
-    refreshNotesPanel(r, p, this.manifests, this.messages, busy);
+    refreshNotesPanel(
+      r,
+      p,
+      this.manifests,
+      {
+        query: this.notesQuery,
+        filter: this.notesFilter,
+        message: this.notesMessage,
+      },
+      busy,
+      {
+        onRunOne: (id, name, mode) => void this.runOneNote(id, name, mode),
+      },
+    );
 
     if (r.serviceSummary) {
       const activeServiceDef = providerFor(p.data.settings.provider || "deepseek");
@@ -334,16 +395,32 @@ export class ChineseNotesSettings extends PluginSettingTab {
   }
 
   async runBatch(mode: "translation" | "ai"): Promise<void> {
-    this.messages[mode] = "准备读取插件资料…";
+    this.notesMessage = "准备读取插件资料…";
     this.refreshUI();
     try {
       if (mode === "ai" && !this.owner.isAIReady()) {
         throw new Error("尚未配置或验证 AI 服务，请先在「AI引擎配置」保存并测试。");
       }
       const result = await this.owner.generateBatch(mode, () => this.refreshUI());
-      this.messages[mode] = `已处理 ${result.done} 个插件的名称与用途说明。`;
+      this.notesMessage = `已处理 ${result.done} 个插件的名称与用途说明。`;
     } catch (error) {
-      this.messages[mode] = (error as Error).message;
+      this.notesMessage = (error as Error).message;
+    } finally {
+      this.refreshUI();
+    }
+  }
+
+  async runOneNote(id: string, name: string, mode: "translation" | "ai"): Promise<void> {
+    this.notesMessage = `正在处理「${name}」的中文译注…`;
+    this.refreshUI();
+    try {
+      if (mode === "ai" && !this.owner.isAIReady()) {
+        throw new Error("尚未配置或验证 AI 服务，请先在「AI引擎配置」保存并测试。");
+      }
+      await this.owner.generateOne(id, mode);
+      this.notesMessage = `已更新「${name}」的中文译注。`;
+    } catch (error) {
+      this.notesMessage = (error as Error).message;
     } finally {
       this.refreshUI();
     }

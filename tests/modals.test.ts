@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { describe, expect, test, vi } from "vitest";
 import { GroupManager } from "../src/management";
-import { NoteEditor, showHelpModal } from "../src/notes";
+import { NoteEditor } from "../src/notes";
 import { createTestHost } from "./fixtures";
 
-describe("业务弹窗交互：NoteEditor / GroupManager / HelpModal", () => {
+describe("业务弹窗交互：NoteEditor / GroupManager", () => {
   test("NoteEditor 展示来源、保存备注、AI 未就绪跳转与就绪回填、恢复预置及失败提示", async () => {
     const { plugin } = createTestHost();
     plugin.data.cache.dataview = {
@@ -139,16 +139,5 @@ describe("业务弹窗交互：NoteEditor / GroupManager / HelpModal", () => {
     });
     modal.close();
     expect(plugin.editors.has(modal)).toBe(false);
-  });
-
-  test("showHelpModal 渲染说明段落并在关闭时从 editors 集合移除", () => {
-    const { plugin } = createTestHost();
-    showHelpModal(plugin);
-    expect(plugin.editors.size).toBe(1);
-    const modal = [...plugin.editors][0];
-    expect(modal.contentEl.dataset.baIgnore).toBe("");
-    expect(modal.contentEl.querySelectorAll(".pzn-help-paragraph").length).toBe(4);
-    modal.close();
-    expect(plugin.editors.size).toBe(0);
   });
 });

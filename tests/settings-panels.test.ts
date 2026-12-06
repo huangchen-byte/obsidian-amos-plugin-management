@@ -25,10 +25,9 @@ describe("设置页外壳、命令与声明式清理", () => {
       expect(root.querySelector(".pzn-header .pzn-title .setting-item-name")?.textContent).toBe(
         "Amos Extension Manager",
       );
-      const headerBtns = [...root.querySelectorAll<HTMLButtonElement>(".pzn-header-actions button")].map(
-        (b) => b.textContent,
-      );
-      expect(headerBtns).toEqual(["查看插件列表 ↗", "帮助与额度说明"]);
+      expect(root.querySelector(".pzn-header-actions")).toBeNull();
+      expect(root.querySelector(".pzn-header")?.textContent).not.toContain("查看插件列表");
+      expect(root.querySelector(".pzn-header")?.textContent).not.toContain("帮助与额度说明");
 
       const tabButtons = [...root.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
       expect(tabButtons.map((b) => b.textContent)).toEqual([
@@ -234,7 +233,7 @@ describe("5 个设置页签各自独立的交互验证", () => {
     }
   });
 
-  test("插件界面汉化页签：统一卡片结构、冲突警告横幅、按钮 DOM 稳定性与词典开关切换", async () => {
+  test("插件界面汉化页签：可折叠卡片网格、筛选搜索、按钮 DOM 稳定性、进度条与词典开关切换", async () => {
     const { app, plugin, files } = createTestHost({
       manifests: {
         "demo-plugin": {
@@ -276,8 +275,15 @@ describe("5 个设置页签各自独立的交互验证", () => {
         "插件汉化",
       ]);
 
+      const uiCard = uiPanel.querySelector<HTMLDetailsElement>("details.pzn-card-collapsible.pzn-ui-list-card")!;
+      expect(uiCard).not.toBeNull();
+      expect(uiCard.open).toBe(true);
+      expect(uiCard.querySelector<HTMLButtonElement>('[data-filter="all"]')?.getAttribute("aria-pressed")).toBe("true");
+      expect(uiCard.querySelector(".pzn-ui-grid .pzn-ui-tile .pzn-note-badge")?.textContent).toBe("中文已启用");
+      expect(uiCard.querySelector(".pzn-ui-grid .pzn-ui-tile .pzn-note-tile-desc")?.textContent).toBe("已保存 1 条词条");
+
       const findBtn = (label: string) =>
-        [...root.querySelectorAll<HTMLButtonElement>("#pzn-panel-ui .ba-plugin-list button")].find(
+        [...root.querySelectorAll<HTMLButtonElement>("#pzn-panel-ui .pzn-ui-grid button")].find(
           (b) => b.textContent?.trim() === label,
         );
       const retryBefore = findBtn("补翻新增");
@@ -297,13 +303,108 @@ describe("5 个设置页签各自独立的交互验证", () => {
       });
       const enableBtn = findBtn("启用中文");
       expect(enableBtn).toBeDefined();
+      expect(uiCard.querySelector(".pzn-ui-grid .pzn-ui-tile .pzn-note-badge")?.textContent).toBe("已恢复英文");
       enableBtn!.click();
       await vi.waitFor(() => {
         expect(plugin.uiTranslator.getPack("demo-plugin")?.enabled).toBe(true);
       });
+
+      // 点击标题折叠后，切换页签再切回保持收起，键盘 ArrowRight/ArrowLeft 也可控制展开收起
+      const summary = uiCard.querySelector<HTMLElement>("summary.pzn-card-head")!;
+      summary.click();
+      expect(uiCard.open).toBe(false);
+      plugin.settingsTab.setMode("notes");
+      plugin.settingsTab.setMode("ui");
+      expect(uiCard.open).toBe(false);
+      summary.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+      expect(uiCard.open).toBe(true);
+      summary.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+      expect(uiCard.open).toBe(false);
     } finally {
       root.remove();
       plugin.dispose();
+    }
+
+    // 混合未汉化英文插件与已汉化版本变化插件：默认聚焦「未汉化」、支持中文别名搜索与进度条取消
+    const mixedHost = createTestHost({
+      manifests: {
+        "english-one": {
+          id: "english-one",
+          name: "English One",
+          description: "Pure English plugin",
+          version: "1.2.0",
+          dir: ".obsidian/plugins/english-one",
+        },
+        "demo-plugin": {
+          id: "demo-plugin",
+          name: "Demo Plugin",
+          description: "English settings UI",
+          version: "2.0.0",
+          dir: ".obsidian/plugins/demo-plugin",
+        },
+      },
+    });
+    mixedHost.files.set(
+      ".obsidian/plugins/english-one/main.js",
+      'new Setting(el).setName("Enable feature").setDesc("Configure the workspace behavior");',
+    );
+    mixedHost.files.set(
+      ".obsidian/plugins/plugin-zh-notes/ui-translations.json",
+      JSON.stringify([
+        {
+          pluginId: "demo-plugin",
+          version: "1.0.0",
+          sourceHash: "abc",
+          language: "简体中文",
+          enabled: true,
+          updatedAt: "2026-01-01T00:00:00.000Z",
+          strings: { Settings: "设置" },
+        },
+      ]),
+    );
+    mixedHost.plugin.loadData = async () => null;
+    await mixedHost.plugin.onload();
+    mixedHost.plugin.data.entries["demo-plugin"] = { alias: "演示插件", description: "测试用途" };
+
+    const rootMixed = document.createElement("div");
+    document.body.append(rootMixed);
+    try {
+      mixedHost.plugin.settingsTab.renderPage(rootMixed);
+      mixedHost.plugin.settingsTab.setMode("ui");
+      const uiCard = rootMixed.querySelector<HTMLDetailsElement>(".pzn-ui-list-card")!;
+      await vi.waitFor(() => {
+        expect(uiCard.querySelector(".pzn-notes-summary")?.textContent).toContain("未汉化 1 个；已汉化 1 个");
+      });
+
+      const uiTiles = () => [...uiCard.querySelectorAll<HTMLElement>(".pzn-ui-grid .pzn-ui-tile")];
+      expect(uiCard.querySelector<HTMLButtonElement>('[data-filter="untranslated"]')?.getAttribute("aria-pressed")).toBe("true");
+      expect(uiTiles().map((el) => el.dataset.pluginId)).toEqual(["english-one"]);
+
+      uiCard.querySelector<HTMLButtonElement>('[data-filter="translated"]')!.click();
+      expect(uiTiles().map((el) => el.dataset.pluginId)).toEqual(["demo-plugin"]);
+      expect(uiTiles()[0].querySelector(".pzn-note-tile-alias")?.textContent).toBe("演示插件");
+      expect(uiTiles()[0].querySelector(".pzn-note-tile-hint")?.textContent).toBe("插件版本变化，可补翻");
+
+      uiCard.querySelector<HTMLButtonElement>('[data-filter="all"]')!.click();
+      expect(uiTiles().map((el) => el.dataset.pluginId)).toEqual(["english-one", "demo-plugin"]);
+
+      const searchInput = uiCard.querySelector<HTMLInputElement>(".pzn-notes-search")!;
+      searchInput.value = "演示插件";
+      searchInput.dispatchEvent(new Event("input"));
+      expect(uiTiles().map((el) => el.dataset.pluginId)).toEqual(["demo-plugin"]);
+
+      mixedHost.plugin.uiTranslator.busyId = "demo-plugin";
+      mixedHost.plugin.uiTranslator.progress = "正在翻译 1/2…";
+      mixedHost.plugin.settingsTab.refs?.renderUiPlugins?.();
+      const taskBar = uiCard.querySelector<HTMLElement>(".pzn-task")!;
+      expect(taskBar.hidden).toBe(false);
+      expect(taskBar.textContent).toContain("正在翻译 1/2…");
+      const cancelSpy = vi.spyOn(mixedHost.plugin.uiTranslator, "cancel").mockImplementation(() => {});
+      taskBar.querySelector<HTMLButtonElement>("button")!.click();
+      expect(cancelSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      rootMixed.remove();
+      mixedHost.plugin.dispose();
     }
 
     // Conflict banner test
@@ -325,7 +426,7 @@ describe("5 个设置页签各自独立的交互验证", () => {
     }
   });
 
-  test("插件译注页签：机器翻译提示准确、额度条归属免费卡片、可发起批量补全", async () => {
+  test("插件译注页签：精准统计缺失、支持多列筛选搜索、单插件操作与全覆盖态", async () => {
     const { app, plugin } = createTestHost();
     plugin.data.settings = {
       provider: "deepl",
@@ -335,8 +436,12 @@ describe("5 个设置页签各自独立的交互验证", () => {
       plan: "free",
     };
     plugin.data.usage = { date: new Date().toISOString().slice(0, 10), chars: 1200 };
+    plugin.data.entries.myNote = { alias: "我的工具", description: "个人记录的用途说明。" };
     plugin.installedManifests = async () => [
       { id: "alpha", name: "Alpha", description: "English desc", version: "1.0", path: ".obsidian/plugins/alpha/manifest.json" },
+      { id: "dataview", name: "Dataview", description: "Query Obsidian vault.", version: "0.5", path: ".obsidian/plugins/dataview/manifest.json" },
+      { id: "native-zh", name: "NativeHelper", description: "提供 Obsidian 中文增强功能。", version: "1.0", path: ".obsidian/plugins/native-zh/manifest.json" },
+      { id: "myNote", name: "My Note", description: "English", version: "1.0", path: ".obsidian/plugins/myNote/manifest.json" },
     ];
     const tab = new ChineseNotesSettings(app as never, plugin);
     const root = document.createElement("div");
@@ -345,27 +450,123 @@ describe("5 个设置页签各自独立的交互验证", () => {
       tab.renderPage(root);
       tab.setMode("notes");
       await vi.waitFor(() => {
-        expect(tab.manifests).toHaveLength(1);
+        expect(tab.manifests).toHaveLength(4);
       });
 
       const panel = root.querySelector<HTMLElement>("#pzn-panel-notes")!;
-      const aiCard = panel.querySelector<HTMLElement>(".pzn-notes-ai-card")!;
-      const freeCard = panel.querySelector<HTMLElement>(".pzn-notes-free-card")!;
-      const aiBtn = aiCard.querySelector<HTMLButtonElement>("button.mod-cta")!;
-      const freeBtn = freeCard.querySelector<HTMLButtonElement>(".setting-item button")!;
+      expect(panel.querySelector(".pzn-panel-lead")!.textContent).toContain("待补全 1 个 · 已有中文译注 3 个");
+
+      const batchCard = panel.querySelector<HTMLElement>(".pzn-notes-batch-card")!;
+      const listCard = panel.querySelector<HTMLDetailsElement>("details.pzn-card-collapsible.pzn-notes-list-card")!;
+      expect(listCard.open).toBe(true);
+      const aiBtn = batchCard.querySelector<HTMLButtonElement>("button.mod-cta")!;
+      const freeBtn = [...batchCard.querySelectorAll<HTMLButtonElement>(".setting-item button")].find((b) =>
+        b.textContent?.includes("免费补全缺失"),
+      )!;
       expect(aiBtn.disabled).toBe(true);
-      expect(aiCard.querySelector(".setting-item-description")!.textContent).toContain("划词整句翻译");
+      expect(aiBtn.textContent).toBe("AI 补全缺失（1 个）");
+      expect(batchCard.querySelector(".setting-item-description")!.textContent).toContain("划词整句翻译");
       expect(freeBtn.hidden).toBe(false);
-      expect(freeCard.querySelector(".pzn-quota-header")!.textContent).toContain("1,200 / 4,500");
+      expect(freeBtn.textContent).toBe("免费补全缺失（1 个）");
+      expect(batchCard.querySelector(".pzn-quota-header")!.textContent).toContain("1,200 / 4,500");
+
+      // 来源统计摘要精确列出各来源
+      const summary = listCard.querySelector<HTMLElement>(".pzn-notes-summary")!.textContent!;
+      expect(summary).toContain("待补全 1 个；已有译注 3 个（个人备注 1 · 内置资料 1 · 原生中文 1）");
+
+      // 存在缺失时默认聚焦“待补全”，仅展示 alpha 一张卡片
+      const gridTiles = () => [...listCard.querySelectorAll<HTMLElement>(".pzn-notes-grid .pzn-note-tile")];
+      expect(gridTiles().map((el) => el.dataset.pluginId)).toEqual(["alpha"]);
+      expect(listCard.querySelector<HTMLButtonElement>('[data-filter="missing"]')?.getAttribute("aria-pressed")).toBe("true");
+
+      // 切到“已有译注”展示 3 个插件
+      listCard.querySelector<HTMLButtonElement>('[data-filter="covered"]')!.click();
+      expect(gridTiles().map((el) => el.dataset.pluginId)).toEqual(["dataview", "myNote", "native-zh"]);
+
+      // 切到“全部”并用搜索框过滤中文别名/名称
+      listCard.querySelector<HTMLButtonElement>('[data-filter="all"]')!.click();
+      expect(gridTiles()).toHaveLength(4);
+      const searchInput = listCard.querySelector<HTMLInputElement>(".pzn-notes-search")!;
+      searchInput.value = "数据查询";
+      searchInput.dispatchEvent(new Event("input"));
+      expect(gridTiles().map((el) => el.dataset.pluginId)).toEqual(["dataview"]);
+
+      // 清空搜索、切回待补全并测试单插件按钮与批量按钮
+      searchInput.value = "";
+      searchInput.dispatchEvent(new Event("input"));
+      listCard.querySelector<HTMLButtonElement>('[data-filter="missing"]')!.click();
+
+      const editSpy = vi.spyOn(plugin, "openNoteEditor").mockImplementation(() => {});
+      const oneSpy = vi.spyOn(plugin, "generateOne").mockResolvedValue({
+        alias: "阿尔法",
+        description: "中文说明。",
+        kind: "translation",
+        fingerprint: "",
+        source: "",
+        createdAt: 1,
+        model: "",
+        warning: "",
+      });
+
+      const alphaTile = gridTiles()[0];
+      const tileButtons = [...alphaTile.querySelectorAll<HTMLButtonElement>("button")];
+      tileButtons.find((b) => b.textContent === "编辑")!.click();
+      expect(editSpy).toHaveBeenCalledWith("alpha", "Alpha");
+      expect(tileButtons.find((b) => b.textContent === "AI 生成")!.disabled).toBe(true);
+
+      tileButtons.find((b) => b.textContent === "免费补全")!.click();
+      await vi.waitFor(() => {
+        expect(oneSpy).toHaveBeenCalledWith("alpha", "translation");
+      });
 
       const batchSpy = vi.spyOn(plugin, "generateBatch").mockResolvedValue({ done: 1, total: 1 });
       freeBtn.click();
       await vi.waitFor(() => {
         expect(batchSpy).toHaveBeenCalledWith("translation", expect.any(Function));
-        expect(freeCard.querySelector(".setting-item-description")!.textContent).toContain("已处理 1 个插件");
+        expect(batchCard.querySelector(".setting-item-description")!.textContent).toContain("已处理 1 个插件");
       });
+
+      // 底部“使用说明”默认收起
+      const helpDetails = panel.querySelector<HTMLDetailsElement>("details.ba-settings-section")!;
+      expect(helpDetails.open).toBe(false);
+      expect(helpDetails.textContent).toContain("4,500 字符");
+
+      // “插件译注清单”点击标题可折叠，且切换页签后记忆状态，不影响“使用说明”
+      const listSummaryEl = listCard.querySelector<HTMLElement>("summary.pzn-card-head")!;
+      listSummaryEl.click();
+      expect(listCard.open).toBe(false);
+      tab.setMode("ui");
+      tab.setMode("notes");
+      expect(listCard.open).toBe(false);
+      listSummaryEl.click();
+      expect(listCard.open).toBe(true);
     } finally {
       root.remove();
+    }
+
+    // 所有插件均已有中文译注时：自动展示全部、批量按钮禁用且提示无需补全
+    const host2 = createTestHost();
+    host2.plugin.installedManifests = async () => [
+      { id: "dataview", name: "Dataview", description: "Query notes", version: "0.5", path: ".obsidian/plugins/dataview/manifest.json" },
+    ];
+    const tab2 = new ChineseNotesSettings(host2.app as never, host2.plugin);
+    const root2 = document.createElement("div");
+    document.body.append(root2);
+    try {
+      tab2.renderPage(root2);
+      tab2.setMode("notes");
+      await vi.waitFor(() => {
+        expect(tab2.manifests).toHaveLength(1);
+      });
+      const panel2 = root2.querySelector<HTMLElement>("#pzn-panel-notes")!;
+      expect(panel2.querySelector(".pzn-notes-batch-card .setting-item-description")!.textContent).toContain(
+        "均已有中文译注，无需批量补全",
+      );
+      expect(panel2.querySelector<HTMLButtonElement>(".pzn-notes-batch-card button.mod-cta")!.disabled).toBe(true);
+      expect(panel2.querySelector<HTMLButtonElement>('[data-filter="all"]')?.getAttribute("aria-pressed")).toBe("true");
+      expect(panel2.querySelectorAll(".pzn-notes-grid .pzn-note-tile")).toHaveLength(1);
+    } finally {
+      root2.remove();
     }
   });
 

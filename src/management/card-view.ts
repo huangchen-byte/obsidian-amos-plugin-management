@@ -12,7 +12,6 @@ export interface MountItem {
   nameEl: Element;
   number: HTMLElement;
   alias: HTMLElement;
-  edit: HTMLButtonElement;
   box: HTMLElement;
   description: HTMLElement;
   origin: HTMLElement;
@@ -36,7 +35,6 @@ export interface CardViewHost {
   getData(): PluginData;
   getCatalog(): Map<string, InstalledManifestInfo>;
   getEditors(): Set<Modal>;
-  openNoteEditor(id: string, originalName: string): void;
   openReleaseNotes(id: string): void;
   openPluginSettings(id: string): void;
   saveManagement(change: (current: ManagementConfig) => ManagementConfig): Promise<void>;
@@ -94,22 +92,11 @@ export class PluginCardManager {
     const box = element(doc, "div", "pzn-note");
     const description = element(doc, "div", "pzn-description");
     const origin = element(doc, "div", "pzn-source");
-    const edit = element(doc, "button", "pzn-edit");
-    edit.type = "button";
-    setIcon(edit, "pencil");
-    edit.append(element(doc, "span", "pzn-sr-only", "编辑中文备注"));
-    nameEl.insertBefore(edit, nameEl.firstElementChild);
     nameEl.append(alias);
     box.append(description, origin);
     const stop = (event: Event) => event.stopPropagation();
     box.addEventListener("click", stop);
     box.addEventListener("contextmenu", stop);
-    edit.addEventListener("contextmenu", stop);
-    edit.addEventListener("click", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      this.host.openNoteEditor(id, originalName);
-    });
     nameEl.after(box);
     const original = info.querySelector(":scope > .setting-item-description");
     const marker = original ? doc.createComment("plugin-zh-notes-original") : null;
@@ -186,7 +173,6 @@ export class PluginCardManager {
       nameEl,
       number,
       alias,
-      edit,
       box,
       description,
       origin,
@@ -226,7 +212,6 @@ export class PluginCardManager {
     const control = mount.row.querySelector(".setting-item-control");
     if (control && !control.contains(mount.groupLabel)) control.prepend(mount.groupLabel);
     if (control && !control.contains(mount.gear)) control.prepend(mount.gear);
-    if (!mount.nameEl.contains(mount.edit)) mount.nameEl.insertBefore(mount.edit, mount.nameEl.firstElementChild);
     if (!mount.nameEl.contains(mount.alias)) mount.nameEl.append(mount.alias);
     if (!mount.nameEl.contains(mount.version)) mount.nameEl.append(mount.version, mount.badge);
     if (!mount.nameEl.contains(mount.updateChip)) mount.version.after(mount.updateChip);
@@ -279,7 +264,7 @@ export class PluginCardManager {
       !Object.hasOwn(data.entries, mount.id) && isChineseDescription(originalText) ? originalText : "";
     const description = displayDescription(note.description || localChinese);
     const hasChinese = Boolean(description);
-    const text = description || "尚无中文说明，可添加自己的使用备注。";
+    const text = description || "尚无中文说明，可在插件设置「插件译注」中补全或编辑。";
     if (mount.description.textContent !== text) mount.description.textContent = text;
     mount.description.classList.toggle("pzn-empty", !hasChinese);
     mount.origin.hidden = true;
@@ -291,7 +276,6 @@ export class PluginCardManager {
     mount.alias.remove();
     mount.number.remove();
     row.classList.remove("pzn-numbered-row");
-    mount.edit.remove();
     mount.box.remove();
     mount.groupLabel.remove();
     mount.notesButton.remove();

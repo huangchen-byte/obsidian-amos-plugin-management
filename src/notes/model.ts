@@ -9,7 +9,8 @@ export const HAN = /[\u3400-\u9fff]/;
 export function isChineseDescription(text: string): boolean {
   const han = (text.match(/[\u3400-\u9fff]/g) || []).length;
   const latin = (text.match(/[a-zA-Z]/g) || []).length;
-  return han > 0 && han >= latin;
+  const latinWords = (text.match(/[a-zA-Z]+/g) || []).length;
+  return han > 0 && (han >= latin || (han >= 4 && han > latinWords && han * 5 >= latin));
 }
 
 export function validText(value: unknown, field: "alias" | "description"): string {
@@ -104,23 +105,113 @@ export function displayDescription(description: string): string {
     .trim();
 }
 
+export type NoteStatusKind = "custom" | "ai" | "translation" | "builtin" | "native" | "missing";
+
+export interface PluginNoteAnalysis {
+  status: NoteStatusKind;
+  needsNote: boolean;
+  missingAlias: boolean;
+  missingDescription: boolean;
+  alias: string;
+  description: string;
+  sourceLabel: string;
+  staleCache: boolean;
+}
+
+/**
+ * Classifies a plugin's Chinese note coverage using the same fallback precedence as card-view.
+ */
+export function analyzePluginNote(
+  data: Pick<PluginData, "entries" | "cache">,
+  manifest: Pick<InstalledManifestInfo, "id" | "name" | "description"> & { version?: string },
+): PluginNoteAnalysis {
+  const note = getNote(data, manifest.id);
+  const alias = displayAlias(note.alias, manifest.name);
+  const noteDesc = displayDescription(note.description);
+  const nativeDesc = isChineseDescription(manifest.description) ? manifest.description.trim() : "";
+
+  if (Object.hasOwn(data.entries, manifest.id)) {
+    return {
+      status: "custom",
+      needsNote: false,
+      missingAlias: false,
+      missingDescription: false,
+      alias,
+      description: noteDesc,
+      sourceLabel: "个人备注",
+      staleCache: false,
+    };
+  }
+
+  const effectiveDesc = noteDesc || nativeDesc;
+  const missingAlias = Boolean(manifest.name && !alias && !HAN.test(manifest.name));
+
+  if (!effectiveDesc) {
+    return {
+      status: "missing",
+      needsNote: true,
+      missingAlias,
+      missingDescription: true,
+      alias,
+      description: "",
+      sourceLabel: "缺少译注",
+      staleCache: false,
+    };
+  }
+
+  const cached = data.cache?.[manifest.id];
+  const cachedDesc = cached ? displayDescription(cached.description) : "";
+  const builtin = BUILTINS.get(manifest.id);
+  const builtinDesc = builtin ? displayDescription(builtin[1]) : "";
+
+  let status: NoteStatusKind;
+  let sourceLabel: string;
+  let staleCache = false;
+
+  if (cached && cachedDesc) {
+    status = cached.kind === "ai" ? "ai" : "translation";
+    sourceLabel = cached.kind === "ai" ? "AI 生成" : "免费翻译";
+    staleCache = Boolean(
+      manifest.version &&
+        cached.fingerprint &&
+        cached.fingerprint !==
+          fingerprint({
+            id: manifest.id,
+            name: manifest.name,
+            description: manifest.description,
+            version: manifest.version,
+          }),
+    );
+  } else if (builtin && builtinDesc) {
+    status = "builtin";
+    sourceLabel = "内置资料";
+  } else {
+    status = "native";
+    sourceLabel = "原生中文";
+  }
+
+  return {
+    status,
+    needsNote: false,
+    missingAlias,
+    missingDescription: false,
+    alias,
+    description: effectiveDesc,
+    sourceLabel,
+    staleCache,
+  };
+}
+
 export function needsTranslation(
   data: Pick<PluginData, "entries" | "cache">,
   manifest: Pick<InstalledManifestInfo, "id" | "name" | "description">,
 ): boolean {
-  if (Object.hasOwn(data.entries, manifest.id)) return false;
-  const note = getNote(data, manifest.id);
-  return (
-    Boolean(manifest.name && !displayAlias(note.alias, manifest.name) && !HAN.test(manifest.name)) ||
-    (!note.description && !isChineseDescription(manifest.description))
-  );
+  return analyzePluginNote(data, manifest).needsNote;
 }
 
 export function needsAIAnalysis(
   data: Pick<PluginData, "entries" | "cache">,
   manifest: Pick<InstalledManifestInfo, "id" | "name" | "description" | "version">,
 ): boolean {
-  if (Object.hasOwn(data.entries, manifest.id)) return false;
-  const cache = data.cache[manifest.id];
-  return cache?.kind !== "ai" || cache.fingerprint !== fingerprint(manifest);
+  return analyzePluginNote(data, manifest).needsNote;
 }

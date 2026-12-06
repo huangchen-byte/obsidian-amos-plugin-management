@@ -141,7 +141,6 @@ export default class PluginChineseNotes extends Plugin implements TranslatorHost
         getEditors: () => this.editors,
         installedManifests: () => this.installedManifests(),
         saveManagement: (change) => this.saveManagement(change),
-        openNoteEditor: (id, originalName) => this.openNoteEditor(id, originalName),
         openGroupManager: () => this.openGroupManager(),
         openReleaseNotes: (id) => this.openReleaseNotes(id),
         openPluginSettings: (id) => this.openPluginSettings(id),
@@ -346,12 +345,6 @@ export default class PluginChineseNotes extends Plugin implements TranslatorHost
     if (configure) this.settingsTab?.openConfiguration();
   }
 
-  openPluginList(): void {
-    const settings = (this.app as unknown as { setting?: { openTabById?: (id: string) => void } }).setting;
-    if (typeof settings?.openTabById === "function") settings.openTabById("community-plugins");
-    else new Notice("请打开设置 → 第三方插件，查看中文说明");
-  }
-
   openPluginSettings(id: string): void {
     const settings = (this.app as unknown as { setting?: { open?: () => void; openTabById?: (id: string) => void } })
       .setting;
@@ -384,7 +377,7 @@ export default class PluginChineseNotes extends Plugin implements TranslatorHost
     new ReleaseNotesModal(this, { id, name, repo: target.repo, version: target.version, installedVersion }).open();
   }
 
-  private openNoteEditor(id: string, originalName: string): void {
+  openNoteEditor(id: string, originalName: string): void {
     const existing = [...this.editors].find((editor) => editor instanceof NoteEditor && editor.pluginId === id);
     if (existing) return;
     const editor = new NoteEditor(this, id, originalName);
