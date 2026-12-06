@@ -14,7 +14,9 @@ import { renderFingertipPanel } from "./fingertip-panel";
 import { refreshNotesPanel, renderNotesPanel, type NotesPanelRefs } from "./notes-panel";
 import { renderServicePanel } from "./service-panel";
 import {
+  createCard,
   createCollapsibleSection,
+  createStatusCard,
   type SettingsMode,
   type SettingsPanelContext,
   type SettingsTabHost,
@@ -26,10 +28,11 @@ interface SettingsRefs extends NotesPanelRefs {
   root: HTMLElement;
   heading: Setting;
   listButton: HTMLButtonElement;
-  summary: HTMLElement;
+  helpButton: HTMLButtonElement;
+  tabs: HTMLElement;
+  leads: Record<SettingsMode, HTMLElement>;
   panels: Record<SettingsMode, HTMLElement>;
   tabButtons: Record<SettingsMode, HTMLButtonElement>;
-  footer: HTMLElement;
   serviceSummary?: HTMLElement;
   renderService?: () => void;
   renderUiTheme?: () => void;
@@ -52,6 +55,7 @@ export class ChineseNotesSettings extends PluginSettingTab {
   serviceBusy = false;
   serviceFeedback = "";
   refs: SettingsRefs | null = null;
+  private tabsResizeObserver: ResizeObserver | null = null;
 
   constructor(app: App, plugin: SettingsTabHost) {
     super(app, plugin);
@@ -88,7 +92,10 @@ export class ChineseNotesSettings extends PluginSettingTab {
           setting.settingEl.append(root);
           this.renderPage(root);
           return () => {
-            if (this.refs?.root === root) this.refs = null;
+            if (this.refs?.root === root) {
+              this.disconnectTabsObserver();
+              this.refs = null;
+            }
             root.remove();
           };
         },
@@ -100,10 +107,48 @@ export class ChineseNotesSettings extends PluginSettingTab {
     this.renderPage(this.containerEl);
   }
 
+  hide(): void {
+    this.disconnectTabsObserver();
+  }
+
   setMode(mode: SettingsMode): void {
     if (!["service", "ui", "notes", "fingertip", "window"].includes(mode)) return;
     this.mode = mode;
     this.refreshUI();
+    this.centerActiveTab(true);
+  }
+
+  private disconnectTabsObserver(): void {
+    this.tabsResizeObserver?.disconnect();
+    this.tabsResizeObserver = null;
+  }
+
+  /**
+   * Keeps the active mode tab horizontally visible and centered inside narrow scroll containers.
+   */
+  private centerActiveTab(smooth = false): void {
+    const r = this.refs;
+    if (!r?.root.isConnected) return;
+    const tabs = r.tabs;
+    const activeTab = r.tabButtons[this.mode];
+    if (!tabs || !activeTab) return;
+    const maxScroll = Math.max(0, tabs.scrollWidth - tabs.clientWidth);
+    if (maxScroll <= 1) {
+      if (tabs.scrollLeft !== 0) tabs.scrollLeft = 0;
+      return;
+    }
+    const tabsRect = tabs.getBoundingClientRect();
+    const btnRect = activeTab.getBoundingClientRect();
+    const rawTarget =
+      tabsRect.width > 0 && btnRect.width > 0
+        ? tabs.scrollLeft + (btnRect.left - tabsRect.left) - (tabsRect.width - btnRect.width) / 2
+        : activeTab.offsetLeft - (tabs.clientWidth - activeTab.offsetWidth) / 2;
+    const targetLeft = Math.min(maxScroll, Math.max(0, Math.round(rawTarget)));
+    if (smooth && typeof tabs.scrollTo === "function") {
+      tabs.scrollTo({ left: targetLeft, behavior: "smooth" });
+    } else {
+      tabs.scrollLeft = targetLeft;
+    }
   }
 
   openConfiguration(): void {
@@ -117,11 +162,14 @@ export class ChineseNotesSettings extends PluginSettingTab {
       owner: this.owner,
       section: (el, id, title, description, initial = false) =>
         createCollapsibleSection(el, this.opened, id, title, description, initial),
+      card: (el, title, description = "") => createCard(el, title, description),
+      statusCard: (el) => createStatusCard(el),
       refreshUI: () => this.refreshUI(),
     };
   }
 
   renderPage(root: HTMLElement): void {
+    this.disconnectTabsObserver();
     const doc = root.ownerDocument;
     root.replaceChildren();
     root.dataset.baIgnore = "";
@@ -136,16 +184,19 @@ export class ChineseNotesSettings extends PluginSettingTab {
     };
 
     const header = element(doc, "header", "pzn-header");
-    const heading = new Setting(header).setName("AI引擎配置").setHeading();
+    const heading = new Setting(header).setName("Amos Extension Manager").setHeading();
     heading.settingEl.classList.add("pzn-title");
-    const listButton = button(header, "查看插件列表 ↗", () => this.owner.openPluginList(), "pzn-text-button");
-    const summary = element(doc, "p", "pzn-overview", "");
-    root.append(header, summary);
+    const headerActions = element(doc, "div", "pzn-header-actions");
+    const listButton = button(headerActions, "查看插件列表 ↗", () => this.owner.openPluginList(), "pzn-text-button");
+    const helpButton = button(headerActions, "帮助与额度说明", () => showHelpModal(this.owner), "pzn-text-button");
+    header.append(headerActions);
+    root.append(header);
 
     const tabs = element(doc, "div", "pzn-mode-tabs");
     tabs.setAttribute("role", "tablist");
     const panels = {} as Record<SettingsMode, HTMLElement>;
     const tabButtons = {} as Record<SettingsMode, HTMLButtonElement>;
+    const leads = {} as Record<SettingsMode, HTMLElement>;
     const modes: Array<[SettingsMode, string]> = [
       ["service", "AI引擎配置"],
       ["ui", "插件界面汉化"],
@@ -177,8 +228,11 @@ export class ChineseNotesSettings extends PluginSettingTab {
       panel.id = `pzn-panel-${mode}`;
       panel.setAttribute("role", "tabpanel");
       panel.setAttribute("aria-labelledby", tab.id);
+      const lead = element(doc, "p", "pzn-panel-lead", "");
+      panel.append(lead);
       panels[mode] = panel;
       tabButtons[mode] = tab;
+      leads[mode] = lead;
     }
 
     root.append(tabs, panels.service, panels.ui, panels.notes, panels.fingertip, panels.window);
@@ -195,23 +249,20 @@ export class ChineseNotesSettings extends PluginSettingTab {
       },
       isServiceBusy: () => settingsTab.serviceBusy,
     });
-    const notesRefs = renderNotesPanel(panels.notes, this.owner, (mode) => void this.runBatch(mode));
+    const notesRefs = renderNotesPanel(panels.notes, ctx, (mode) => void this.runBatch(mode));
     const fingertipControls = renderFingertipPanel(panels.fingertip, ctx);
-    renderWindowPanel(panels.window, this.owner);
-
-    const footer = element(doc, "footer", "pzn-footer");
-    button(footer, "帮助与额度说明", () => showHelpModal(this.owner), "pzn-text-button");
-    root.append(footer);
+    renderWindowPanel(panels.window, ctx);
 
     this.refs = {
       root,
       heading,
       listButton,
-      summary,
+      helpButton,
+      tabs,
+      leads,
       panels,
       tabButtons,
       ...notesRefs,
-      footer,
       serviceSummary: serviceControls.summary,
       renderService: serviceControls.render,
       renderUiTheme: uiControls.renderTheme,
@@ -220,12 +271,20 @@ export class ChineseNotesSettings extends PluginSettingTab {
     };
 
     this.refreshUI();
+    this.centerActiveTab(false);
+    const ResizeObs =
+      (doc.defaultView as (Window & typeof globalThis) | null)?.ResizeObserver ??
+      (typeof ResizeObserver === "function" ? ResizeObserver : null);
+    if (ResizeObs) {
+      this.tabsResizeObserver = new ResizeObs(() => this.centerActiveTab(false));
+      this.tabsResizeObserver.observe(tabs);
+    }
     this.owner
       .installedManifests()
       .then((manifests) => {
         if (this.refs?.root !== root) return;
         this.manifests = manifests;
-        this.notesSummary = `已安装 ${manifests.length} 个插件 · 名称与说明优先使用内置资料`;
+        this.notesSummary = `已安装 ${manifests.length} 个插件 · 显示优先级：个人备注 > 生成缓存 > 内置资料，个人备注不会被自动覆盖。`;
         this.refreshUI();
       })
       .catch(() => {
@@ -248,30 +307,26 @@ export class ChineseNotesSettings extends PluginSettingTab {
       tab.tabIndex = this.mode === mode ? 0 : -1;
     }
 
-    const titles: Record<SettingsMode, string> = {
-      service: "AI引擎配置",
-      ui: "插件界面汉化",
-      notes: "插件译注",
-      fingertip: "划词查译",
-      window: "设置窗口布局",
-    };
     const overviews: Record<SettingsMode, string> = {
-      service: "统一配置 AI 与机器翻译服务。AI 服务同时用于界面汉化与插件简介生成，DeepL / DeepLX 仅用于界面汉化。",
+      service:
+        "统一配置 AI 与机器翻译服务。AI 服务可用于「插件界面汉化」「插件译注」与「划词查译」整句翻译；DeepL / DeepLX 可用于「插件界面汉化」与「划词查译」整句翻译。",
       ui: "按需将英文插件界面和当前主题的 Style Settings 汉化为简体中文，词典保存在本机离线复用。",
       notes: this.notesSummary || "正在读取插件清单…",
-      fingertip: "按住 Ctrl 或直接划选文本：单词调用有道词典（音标、考试标签与发音），句子或段落自动整句翻译。",
-      window: "记住窗口尺寸，调节内容区与左栏宽度；改动即时生效。",
+      fingertip:
+        "按住 Ctrl 或直接划选文本：英文单词与短语（48 字符内且不超过 3 词）调用有道词典，查无结果或长句/段落（2000 字符内）自动整句翻译。",
+      window:
+        "记住设置窗口尺寸，并调节内容区与左侧导航栏宽度。宽度档位即时生效；默认尺寸与重置记忆在重新打开设置窗口后生效。",
     };
-    r.heading.setName(titles[this.mode]);
-    r.listButton.hidden = this.mode !== "notes";
-    r.footer.hidden = this.mode !== "notes";
-    r.summary.textContent = overviews[this.mode];
+    for (const [mode, lead] of Object.entries(r.leads) as Array<[SettingsMode, HTMLElement]>) {
+      lead.textContent = overviews[mode];
+    }
 
     refreshNotesPanel(r, p, this.manifests, this.messages, busy);
 
     if (r.serviceSummary) {
       const activeServiceDef = providerFor(p.data.settings.provider || "deepseek");
-      r.serviceSummary.textContent = `当前服务：${activeServiceDef.name}`;
+      r.serviceSummary.textContent = `当前生效：${activeServiceDef.name}`;
+      r.serviceSummary.hidden = false;
     }
     r.renderUiTheme?.();
     r.renderUiPlugins?.();

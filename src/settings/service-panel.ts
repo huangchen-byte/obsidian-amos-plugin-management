@@ -29,40 +29,58 @@ export function renderServicePanel(
   const p = ctx.owner;
   const activeId = p.data.settings.provider || inferProvider(p.data.settings.endpoint);
   const activeDef = providerFor(activeId);
-  const { caption: summary, body } = ctx.section(
-    panel,
-    "service",
-    "翻译与 AI 服务",
-    `当前服务：${activeDef.name}`,
-    true,
-  );
-  const form = element(doc, "div", "ba-settings");
+  const serviceCard = ctx.card(panel, "服务配置", `当前生效：${activeDef.name}`);
+  const summary = serviceCard.desc;
+  const form = element(doc, "div", "pzn-service-form");
   const feedback = element(doc, "p", "ba-service-feedback", state.serviceFeedback);
   feedback.setAttribute("aria-live", "polite");
+  serviceCard.body.append(form, feedback);
 
-  const guide = element(doc, "aside", "ba-keychain-guide");
-  guide.setAttribute("aria-label", "首次配置密钥");
-  guide.append(element(doc, "div", "ba-keychain-guide-title", "首次配置密钥"));
-  const steps = element(doc, "ol");
-  for (const [title, description] of [
-    ["添加密钥", "点击 API Key 旁的“链接…”（已关联时为“更改”），再选“添加密钥…”。"],
-    ["填写并选择", "ID 是密钥名称，例如 deepseek；密钥值粘贴服务商提供的 API Key。保存后选中它，再保存。"],
-    ["验证连接", "回到这里，点击“保存并测试”，看到“测试成功”即可开始汉化或 AI 生成。"],
-  ]) {
-    const item = element(doc, "li");
-    item.append(element(doc, "strong", "", title), element(doc, "span", "", description));
-    steps.append(item);
-  }
-  guide.append(
-    steps,
-    element(
-      doc,
-      "p",
-      "ba-keychain-guide-footnote",
-      "已有密钥？直接从钥匙串中选择即可。解除关联不会删除共享密钥，可在 Obsidian「设置 → 钥匙串」中管理。",
-    ),
-  );
-  body.append(form, feedback, guide);
+  const guideHost = element(doc, "div", "pzn-guide-host");
+  panel.append(guideHost);
+
+  let guideTouched = false;
+  const buildGuide = (id: ServiceId, draft: ServiceProfile) => {
+    guideHost.replaceChildren();
+    const needsKey = id !== "ollama" && id !== "deeplx" && id !== "custom";
+    const defaultOpen = needsKey && !draft.secretId;
+    const guideSection = ctx.section(
+      guideHost,
+      "service-keychain-guide",
+      "首次配置密钥",
+      "通过 Obsidian 钥匙串安全保存 API Key，不写入明文配置。",
+      defaultOpen,
+    );
+    if (!guideTouched) {
+      guideSection.details.open = defaultOpen;
+    }
+    guideSection.details.querySelector("summary")?.addEventListener("click", () => {
+      guideTouched = true;
+    });
+
+    const guide = element(doc, "div", "ba-keychain-guide");
+    guide.setAttribute("aria-label", "首次配置密钥步骤");
+    const steps = element(doc, "ol");
+    for (const [title, description] of [
+      ["添加密钥", "点击 API Key 旁的“链接…”（已关联时为“更改”），再选“添加密钥…”。"],
+      ["填写并选择", "ID 是密钥名称，例如 deepseek；密钥值粘贴服务商提供的 API Key。保存后选中它，再保存。"],
+      ["验证连接", "回到这里，点击“保存并测试”，看到“测试成功”即可用于插件界面汉化、插件译注或划词整句翻译。"],
+    ]) {
+      const item = element(doc, "li");
+      item.append(element(doc, "strong", "", title), element(doc, "span", "", description));
+      steps.append(item);
+    }
+    guide.append(
+      steps,
+      element(
+        doc,
+        "p",
+        "ba-keychain-guide-footnote",
+        "已有密钥？直接从钥匙串中选择即可。解除关联不会删除共享密钥，可在 Obsidian「设置 → 钥匙串」中管理。",
+      ),
+    );
+    guideSection.body.append(guide);
+  };
 
   const render = () => {
     form.replaceChildren();
@@ -71,7 +89,7 @@ export function renderServicePanel(
     const draft = state.getDraft(id);
     const busy = state.serviceBusy || p.isBusy();
 
-    new Setting(form).setName("翻译服务").addDropdown((d) => {
+    new Setting(form).setName("服务提供商").addDropdown((d) => {
       d.addOptions(Object.fromEntries(PROVIDERS.map((s) => [s.id, s.name])))
         .setValue(id)
         .setDisabled(busy)
@@ -120,7 +138,7 @@ export function renderServicePanel(
         .addText((t) =>
           t
             .setValue(draft.endpoint)
-            .setPlaceholder(id === "deeplx" ? "http://localhost:1188" : "https://你的服务/v1/chat/completions")
+            .setPlaceholder(id === "deeplx" ? "http://localhost:1188/translate" : "https://你的服务/v1/chat/completions")
             .setDisabled(busy)
             .onChange((v) => {
               draft.endpoint = v.trim();
@@ -132,6 +150,7 @@ export function renderServicePanel(
       const fetched = state.models.get(id) || [];
       const choices = Array.from(new Set([...def.models, ...fetched].filter(Boolean)));
       const row = new Setting(form).setName("模型");
+      row.settingEl.classList.add("pzn-control-combo");
       if (choices.length && !state.manual.has(id)) {
         row.addDropdown((d) => {
           const all = Array.from(new Set([draft.model, ...choices].filter(Boolean)));
@@ -184,7 +203,15 @@ export function renderServicePanel(
           }),
       );
       if (id !== "custom") {
-        new Setting(form)
+        const isCustomEndpoint = Boolean(draft.endpoint && draft.endpoint !== def.endpoint);
+        const advanced = ctx.section(
+          form,
+          "service-advanced",
+          "高级选项",
+          "按需修改接口地址（如切换地域或自建代理）。",
+          isCustomEndpoint,
+        );
+        new Setting(advanced.body)
           .setName("服务地址")
           .setDesc(def.help)
           .addText((t) =>
@@ -199,11 +226,11 @@ export function renderServicePanel(
     }
 
     new Setting(form)
-      .setName("配置")
+      .setName("保存与验证")
       .setDesc(
         SERVICES[id].kind === "machine"
-          ? "DeepL / DeepLX 仅用于插件与主题界面汉化，不用于生成插件中文简介。"
-          : "AI 服务同时用于插件与主题界面汉化，以及生成插件中文简介。",
+          ? "DeepL / DeepLX 可用于「插件界面汉化」与「划词查译」整句翻译，不支持生成「插件译注」。"
+          : "AI 服务可用于「插件界面汉化」「插件译注」与「划词查译」整句翻译。",
       )
       .addButton((b) =>
         b
@@ -220,7 +247,7 @@ export function renderServicePanel(
               await p.saveServiceProfile(id, { ...draft, provider: id });
               saved = true;
               state.drafts.set(id, { ...p.data.settings });
-              summary.textContent = `当前服务：${providerFor(id).name}`;
+              summary.textContent = `当前生效：${providerFor(id).name}`;
               if (!draft.secretId && id !== "custom" && id !== "ollama" && id !== "deeplx") {
                 state.serviceFeedback = "已解除该服务的密钥关联，已保存的汉化仍可使用";
                 feedback.textContent = state.serviceFeedback;
@@ -240,6 +267,8 @@ export function renderServicePanel(
             }
           }),
       );
+
+    buildGuide(id, draft);
   };
 
   render();

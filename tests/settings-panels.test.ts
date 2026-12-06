@@ -13,7 +13,7 @@ beforeEach(() => {
 });
 
 describe("设置页外壳、命令与声明式清理", () => {
-  test("默认落地为「AI引擎配置」，5 个页签顺序正确，键盘导航与声明式清理正常", () => {
+  test("固定顶栏与 5 个页签顺序正确，键盘导航与声明式清理正常", () => {
     const { app, plugin } = createTestHost();
     const tab = new ChineseNotesSettings(app as never, plugin);
     const root = document.createElement("div");
@@ -22,14 +22,32 @@ describe("设置页外壳、命令与声明式清理", () => {
       tab.renderPage(root);
       expect(tab.mode).toBe("service");
       expect(root.dataset.baIgnore).toBe("");
+      expect(root.querySelector(".pzn-header .pzn-title .setting-item-name")?.textContent).toBe(
+        "Amos Extension Manager",
+      );
+      const headerBtns = [...root.querySelectorAll<HTMLButtonElement>(".pzn-header-actions button")].map(
+        (b) => b.textContent,
+      );
+      expect(headerBtns).toEqual(["查看插件列表 ↗", "帮助与额度说明"]);
+
       const tabButtons = [...root.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
-      expect(tabButtons.map((b) => b.textContent)).toEqual(["AI引擎配置", "插件界面汉化", "插件译注", "划词查译", "设置窗口布局"]);
+      expect(tabButtons.map((b) => b.textContent)).toEqual([
+        "AI引擎配置",
+        "插件界面汉化",
+        "插件译注",
+        "划词查译",
+        "设置窗口布局",
+      ]);
       expect(tabButtons[0].getAttribute("aria-selected")).toBe("true");
       expect(root.querySelector<HTMLElement>("#pzn-panel-service")!.hidden).toBe(false);
+      expect(root.querySelector<HTMLElement>("#pzn-panel-service .pzn-panel-lead")!.textContent).toContain("划词查译");
       expect(root.querySelector<HTMLElement>("#pzn-panel-ui")!.hidden).toBe(true);
 
       tabButtons[0].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
       expect(tab.mode).toBe("window");
+      expect(root.querySelector(".pzn-header .pzn-title .setting-item-name")?.textContent).toBe(
+        "Amos Extension Manager",
+      );
       tabButtons[4].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
       expect(tab.mode).toBe("service");
       tabButtons[0].dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
@@ -71,7 +89,64 @@ describe("设置页外壳、命令与声明式清理", () => {
     expect(tab2.refs).toBeNull();
   });
 
-  test("manage-translations 命令直接打开设置并切到「界面汉化」页签", async () => {
+  test("窄容器下切换页签自动将激活页签横向滚动居中并做边界钳制", () => {
+    const { app, plugin } = createTestHost();
+    const tab = new ChineseNotesSettings(app as never, plugin);
+    const root = document.createElement("div");
+    document.body.append(root);
+    try {
+      tab.renderPage(root);
+      const tabs = root.querySelector<HTMLElement>(".pzn-mode-tabs")!;
+      let currentScrollLeft = 0;
+      const scrollCalls: Array<{ left?: number; behavior?: string }> = [];
+      Object.defineProperty(tabs, "clientWidth", { configurable: true, value: 304 });
+      Object.defineProperty(tabs, "scrollWidth", { configurable: true, value: 520 });
+      Object.defineProperty(tabs, "scrollLeft", {
+        configurable: true,
+        get: () => currentScrollLeft,
+        set: (v: number) => {
+          currentScrollLeft = v;
+        },
+      });
+      tabs.scrollTo = ((opts?: ScrollToOptions | number) => {
+        if (opts && typeof opts === "object") {
+          scrollCalls.push({ left: opts.left, behavior: opts.behavior });
+          if (typeof opts.left === "number") currentScrollLeft = opts.left;
+        }
+      }) as typeof tabs.scrollTo;
+
+      const layouts: Array<[number, number]> = [
+        [4, 92],
+        [100, 108],
+        [212, 84],
+        [300, 88],
+        [392, 108],
+      ];
+      const buttons = [...root.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+      buttons.forEach((btn, idx) => {
+        const [left, width] = layouts[idx];
+        Object.defineProperty(btn, "offsetLeft", { configurable: true, value: left });
+        Object.defineProperty(btn, "offsetWidth", { configurable: true, value: width });
+      });
+
+      tab.setMode("fingertip");
+      expect(scrollCalls.at(-1)).toEqual({ left: 192, behavior: "smooth" });
+      expect(currentScrollLeft).toBe(192);
+
+      tab.setMode("window");
+      expect(scrollCalls.at(-1)).toEqual({ left: 216, behavior: "smooth" });
+      expect(currentScrollLeft).toBe(216);
+
+      tab.setMode("service");
+      expect(scrollCalls.at(-1)).toEqual({ left: 0, behavior: "smooth" });
+      expect(currentScrollLeft).toBe(0);
+    } finally {
+      tab.hide();
+      root.remove();
+    }
+  });
+
+  test("manage-translations 命令直接打开设置并切到「插件界面汉化」页签", async () => {
     const { plugin, commands, activeSettingTabCalls, openSpy } = createTestHost();
     plugin.loadData = async () => null;
     await plugin.onload();
@@ -87,7 +162,7 @@ describe("设置页外壳、命令与声明式清理", () => {
 });
 
 describe("5 个设置页签各自独立的交互验证", () => {
-  test("翻译服务页签：草稿按服务商隔离、拉取模型、手动输入与保存测试", async () => {
+  test("AI引擎配置页签：草稿隔离、高级选项折叠、密钥引导按需展开、拉取模型与保存测试", async () => {
     const { app, plugin, secrets } = createTestHost();
     plugin.data.settings = {
       provider: "deepseek",
@@ -109,6 +184,31 @@ describe("5 个设置页签各自独立的交互验证", () => {
     try {
       tab.renderPage(root);
       const panel = root.querySelector<HTMLElement>("#pzn-panel-service")!;
+      expect(panel.querySelector(".pzn-card .pzn-card-title")?.textContent).toBe("服务配置");
+
+      // 已配置密钥时，首次配置密钥引导默认收起；预置服务地址收入「高级选项」折叠区
+      const guideDetails = panel.querySelector<HTMLDetailsElement>(".pzn-guide-host details")!;
+      expect(guideDetails.open).toBe(false);
+      const advancedDetails = panel.querySelector<HTMLDetailsElement>(".pzn-service-form details")!;
+      expect(advancedDetails.querySelector(".ba-section-title")?.textContent).toBe("高级选项");
+      expect(advancedDetails.open).toBe(false);
+
+      // 切换至未配密钥的通义千问，引导自动展开；切换至 Ollama 自动收起
+      const providerSelect = panel.querySelector<HTMLSelectElement>("select.dropdown")!;
+      providerSelect.value = "qwen";
+      providerSelect.dispatchEvent(new Event("change"));
+      expect(panel.querySelector<HTMLDetailsElement>(".pzn-guide-host details")!.open).toBe(true);
+
+      const providerSelect2 = panel.querySelector<HTMLSelectElement>("select.dropdown")!;
+      providerSelect2.value = "ollama";
+      providerSelect2.dispatchEvent(new Event("change"));
+      expect(panel.querySelector<HTMLDetailsElement>(".pzn-guide-host details")!.open).toBe(false);
+
+      // 切回 deepseek 验证获取模型与保存测试
+      const providerSelect3 = panel.querySelector<HTMLSelectElement>("select.dropdown")!;
+      providerSelect3.value = "deepseek";
+      providerSelect3.dispatchEvent(new Event("change"));
+
       setRequestHandler(async (opts) => {
         const req = opts as { url: string; method: string };
         if (req.url.endsWith("/models")) {
@@ -134,7 +234,7 @@ describe("5 个设置页签各自独立的交互验证", () => {
     }
   });
 
-  test("界面汉化页签：冲突警告横幅、按钮 DOM 稳定性与词典开关切换", async () => {
+  test("插件界面汉化页签：统一卡片结构、冲突警告横幅、按钮 DOM 稳定性与词典开关切换", async () => {
     const { app, plugin, files } = createTestHost({
       manifests: {
         "demo-plugin": {
@@ -168,6 +268,13 @@ describe("5 个设置页签各自独立的交互验证", () => {
     try {
       plugin.settingsTab.renderPage(root);
       plugin.settingsTab.setMode("ui");
+
+      const uiPanel = root.querySelector<HTMLElement>("#pzn-panel-ui")!;
+      expect(uiPanel.querySelector(".pzn-status-card .setting-item-name")?.textContent).toBe("启用已保存的界面汉化");
+      expect([...uiPanel.querySelectorAll(".pzn-card .pzn-card-title")].map((el) => el.textContent)).toEqual([
+        "当前主题汉化",
+        "插件汉化",
+      ]);
 
       const findBtn = (label: string) =>
         [...root.querySelectorAll<HTMLButtonElement>("#pzn-panel-ui .ba-plugin-list button")].find(
@@ -218,8 +325,15 @@ describe("5 个设置页签各自独立的交互验证", () => {
     }
   });
 
-  test("插件简介页签：机器学习服务切换禁用 AI 按钮，额度条显示今日用量，可发起批量补全", async () => {
+  test("插件译注页签：机器翻译提示准确、额度条归属免费卡片、可发起批量补全", async () => {
     const { app, plugin } = createTestHost();
+    plugin.data.settings = {
+      provider: "deepl",
+      endpoint: "https://api-free.deepl.com/v2/translate",
+      model: "",
+      secretId: "deepl-key",
+      plan: "free",
+    };
     plugin.data.usage = { date: new Date().toISOString().slice(0, 10), chars: 1200 };
     plugin.installedManifests = async () => [
       { id: "alpha", name: "Alpha", description: "English desc", version: "1.0", path: ".obsidian/plugins/alpha/manifest.json" },
@@ -235,24 +349,27 @@ describe("5 个设置页签各自独立的交互验证", () => {
       });
 
       const panel = root.querySelector<HTMLElement>("#pzn-panel-notes")!;
-      const aiBtn = panel.querySelector<HTMLButtonElement>(".pzn-ai-step button.pzn-primary")!;
-      const freeBtn = panel.querySelector<HTMLButtonElement>(".pzn-free-card button.pzn-primary")!;
+      const aiCard = panel.querySelector<HTMLElement>(".pzn-notes-ai-card")!;
+      const freeCard = panel.querySelector<HTMLElement>(".pzn-notes-free-card")!;
+      const aiBtn = aiCard.querySelector<HTMLButtonElement>("button.mod-cta")!;
+      const freeBtn = freeCard.querySelector<HTMLButtonElement>(".setting-item button")!;
       expect(aiBtn.disabled).toBe(true);
+      expect(aiCard.querySelector(".setting-item-description")!.textContent).toContain("划词整句翻译");
       expect(freeBtn.hidden).toBe(false);
-      expect(panel.querySelector(".pzn-quota-header")!.textContent).toContain("1,200 / 4,500");
+      expect(freeCard.querySelector(".pzn-quota-header")!.textContent).toContain("1,200 / 4,500");
 
       const batchSpy = vi.spyOn(plugin, "generateBatch").mockResolvedValue({ done: 1, total: 1 });
       freeBtn.click();
       await vi.waitFor(() => {
         expect(batchSpy).toHaveBeenCalledWith("translation", expect.any(Function));
-        expect(panel.querySelector(".pzn-free-card .pzn-result-status")!.textContent).toContain("已处理 1 个插件");
+        expect(freeCard.querySelector(".setting-item-description")!.textContent).toContain("已处理 1 个插件");
       });
     } finally {
       root.remove();
     }
   });
 
-  test("设置窗口页签：尺寸修改、重置记忆、左栏滑块实时预览与模式禁用", async () => {
+  test("设置窗口布局页签：原生 Setting 行修改、重置记忆、左栏滑块实时预览与模式禁用", async () => {
     const { app, plugin } = createTestHost();
     const tab = new ChineseNotesSettings(app as never, plugin);
     const root = document.createElement("div");
@@ -261,6 +378,12 @@ describe("5 个设置页签各自独立的交互验证", () => {
       tab.renderPage(root);
       tab.setMode("window");
       const panel = root.querySelector<HTMLElement>("#pzn-panel-window")!;
+      expect([...panel.querySelectorAll(".pzn-card .pzn-card-title")].map((el) => el.textContent)).toEqual([
+        "窗口尺寸记忆",
+        "内容与导航宽度",
+      ]);
+      expect(panel.querySelector(".pzn-card-note")?.textContent).toContain("CSS 片段");
+
       const range = panel.querySelector<HTMLInputElement>("input.pzn-slider")!;
       const sliderVal = panel.querySelector<HTMLElement>(".pzn-slider-value")!;
 
@@ -281,14 +404,14 @@ describe("5 个设置页签各自独立的交互验证", () => {
 
       const resetBtn = [...panel.querySelectorAll("button")].find((b) => b.textContent === "重置为默认")!;
       resetBtn.click();
-      expect(panel.querySelector(".pzn-window-actions .pzn-muted")!.textContent).toContain("1200 × 850");
+      expect(panel.querySelector(".pzn-window-memory .setting-item-description")!.textContent).toContain("1200 × 850");
     } finally {
       root.remove();
       plugin.dispose();
     }
   });
 
-  test("划词翻译页签：总开关、触发与音标联动、导入提示与冲突横幅", async () => {
+  test("划词查译页签：总开关联动禁用、引擎动态说明、TTS 子区按需隐藏与冲突横幅", async () => {
     const { app, plugin } = createTestHost();
     plugin.fingertip.importedLegacy = true;
     const tab = new ChineseNotesSettings(app as never, plugin);
@@ -300,20 +423,12 @@ describe("5 个设置页签各自独立的交互验证", () => {
       const panel = root.querySelector<HTMLElement>("#pzn-panel-fingertip")!;
       expect(panel.textContent).toContain("已自动导入原 fingertip-translation 设置");
 
-      const findControl = <T extends HTMLElement>(name: string) => {
-        const item = [...panel.querySelectorAll(".setting-item")].find(
+      const findRow = (name: string) =>
+        [...panel.querySelectorAll<HTMLElement>(".setting-item")].find(
           (el) => el.querySelector(".setting-item-name")?.textContent === name,
         )!;
-        return item.querySelector<T>("input, select")!;
-      };
-
-      const masterToggle = findControl<HTMLInputElement>("启用划词翻译");
-      expect(masterToggle.checked).toBe(true);
-      masterToggle.checked = false;
-      masterToggle.dispatchEvent(new Event("change"));
-      await vi.waitFor(() => {
-        expect(plugin.data.fingertip.enabled).toBe(false);
-      });
+      const findControl = <T extends HTMLElement>(name: string) =>
+        findRow(name).querySelector<T>("input, select")!;
 
       const triggerSelect = findControl<HTMLSelectElement>("划词触发方式");
       triggerSelect.value = "auto";
@@ -322,14 +437,40 @@ describe("5 个设置页签各自独立的交互验证", () => {
         expect(plugin.data.fingertip.triggerMode).toBe("auto");
       });
 
+      // 切换句子翻译源，验证非自动模式不再误显“自动模式”
+      const engineSelect = findControl<HTMLSelectElement>("句子翻译源");
+      engineSelect.value = "google";
+      engineSelect.dispatchEvent(new Event("change"));
+      await vi.waitFor(() => {
+        expect(findRow("句子翻译源").querySelector(".setting-item-description")!.textContent).toContain("固定使用 Google 翻译");
+      });
+
+      // 切换 TTS 为本机系统 TTS 时隐藏神经音色子区
+      const ttsSelect = findControl<HTMLSelectElement>("发音来源");
+      ttsSelect.value = "browser";
+      ttsSelect.dispatchEvent(new Event("change"));
+      await vi.waitFor(() => {
+        expect(panel.querySelector<HTMLElement>(".pzn-sub-group")!.hidden).toBe(true);
+      });
+
       const showPhoneticToggle = findControl<HTMLInputElement>("显示音标");
-      const phoneticModeSelect = findControl<HTMLSelectElement>("音标显示模式");
-      expect(phoneticModeSelect.disabled).toBe(false);
+      expect(findControl<HTMLSelectElement>("音标显示模式").disabled).toBe(false);
       showPhoneticToggle.checked = false;
       showPhoneticToggle.dispatchEvent(new Event("change"));
       await vi.waitFor(() => {
         expect(plugin.data.fingertip.showPhonetic).toBe(false);
         expect(findControl<HTMLSelectElement>("音标显示模式").disabled).toBe(true);
+      });
+
+      // 关闭总开关后，下方卡片及全部控件联动禁用
+      const masterToggle = findControl<HTMLInputElement>("启用划词查译");
+      expect(masterToggle.checked).toBe(true);
+      masterToggle.checked = false;
+      masterToggle.dispatchEvent(new Event("change"));
+      await vi.waitFor(() => {
+        expect(plugin.data.fingertip.enabled).toBe(false);
+        expect(findControl<HTMLSelectElement>("划词触发方式").disabled).toBe(true);
+        expect(panel.querySelector<HTMLElement>(".pzn-card")?.dataset.disabled).toBe("true");
       });
     } finally {
       root.remove();
@@ -346,7 +487,7 @@ describe("5 个设置页签各自独立的交互验证", () => {
       conflictHost.plugin.settingsTab.setMode("fingertip");
       const panel2 = root2.querySelector<HTMLElement>("#pzn-panel-fingertip")!;
       expect(panel2.querySelector(".ba-conflict-banner")?.textContent).toContain("fingertip-translation");
-      const masterToggle2 = panel2.querySelector<HTMLInputElement>(".ba-settings-status input[type='checkbox']")!;
+      const masterToggle2 = panel2.querySelector<HTMLInputElement>(".pzn-status-card input[type='checkbox']")!;
       expect(masterToggle2.disabled).toBe(true);
     } finally {
       root2.remove();

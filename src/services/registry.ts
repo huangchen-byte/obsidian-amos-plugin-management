@@ -121,21 +121,21 @@ export const PROVIDERS: ServiceDefinition[] = [
   },
   {
     id: "deepl",
-    name: "DeepL（仅界面汉化）",
+    name: "DeepL（界面汉化 / 划词整句）",
     kind: "machine",
     endpoint: "https://api-free.deepl.com/v2/translate",
     baseUrl: "https://api-free.deepl.com",
     models: [],
-    help: "用于插件和主题界面汉化；不支持生成插件中文简介。",
+    help: "用于插件界面汉化与划词整句翻译；不支持生成插件译注。",
   },
   {
     id: "deeplx",
-    name: "DeepLX（仅界面汉化）",
+    name: "DeepLX（界面汉化 / 划词整句）",
     kind: "machine",
     endpoint: "http://localhost:1188/translate",
     baseUrl: "http://localhost:1188",
     models: [],
-    help: "用于插件和主题界面汉化，填写你的 DeepLX 实例地址；不支持生成插件中文简介。",
+    help: "用于插件界面汉化与划词整句翻译，填写你的 DeepLX 实例地址；不支持生成插件译注。",
   },
 ];
 

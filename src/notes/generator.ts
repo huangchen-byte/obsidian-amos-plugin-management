@@ -114,10 +114,10 @@ export class NotesGenerator {
     const run: ActiveRun = { cancelled: false, mode, kind, settings };
     if (mode === "ai") {
       if (providerFor(settings.provider).kind !== "ai") {
-        throw new Error("当前选择的是纯界面机器翻译服务，请切换到 AI 服务后再生成简介。");
+        throw new Error("当前选择的是机器翻译服务（支持界面汉化与划词整句），请到「AI引擎配置」切换为 AI 服务后再生成插件译注。");
       }
       if (!settings.endpoint || !settings.model) {
-        throw new Error("尚未配置 AI 服务，请先在「翻译服务」填写并保存。");
+        throw new Error("尚未配置 AI 服务，请先在「AI引擎配置」填写并保存。");
       }
       run.key =
         overrideKey !== undefined
@@ -126,7 +126,7 @@ export class NotesGenerator {
             ? this.host.app.secretStorage?.getSecret(settings.secretId) ?? null
             : null;
       const local = isLocalEndpoint(settings.endpoint);
-      if (!run.key && !local) throw new Error("尚未配置 AI 服务，请先在「翻译服务」关联密钥并保存。");
+      if (!run.key && !local) throw new Error("尚未配置 AI 服务，请先在「AI引擎配置」关联密钥并保存。");
     }
     this.activeRun = run;
     this.host.notifyUI();

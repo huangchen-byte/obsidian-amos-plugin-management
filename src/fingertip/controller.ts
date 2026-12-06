@@ -91,7 +91,7 @@ export class FingertipController {
     this.conflictId = this.detectConflict();
     if (this.conflictId) {
       new Notice(
-        `检测到「${this.conflictId}」仍在启用，已暂停 Amos Extension Manager 的划词翻译，以免弹出重复悬浮窗。停用旧插件并重载后即可恢复。`,
+        `检测到「${this.conflictId}」仍在启用，已暂停 Amos Extension Manager 的划词查译，以免弹出重复悬浮窗。停用旧插件并重载后即可恢复。`,
         10000,
       );
     }

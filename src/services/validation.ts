@@ -158,7 +158,7 @@ export function resolveApiKey(
     } catch {
       throw new Error("无法读取 Obsidian 钥匙串，请检查密钥关联");
     }
-    if (!key) throw new Error("关联的密钥不存在或为空，请在翻译服务设置中重新选择");
+    if (!key) throw new Error("关联的密钥不存在或为空，请在「AI引擎配置」中重新选择");
     return key;
   }
   if (requireKey && id !== "custom" && id !== "ollama" && id !== "deeplx") {

@@ -8,138 +8,139 @@ import {
   WINDOW_DEFAULTS,
   clampNumber,
 } from "../window-chrome";
-import type { SettingsTabHost } from "./types";
+import type { SettingsPanelContext } from "./types";
 
-export function renderWindowPanel(panel: HTMLElement, plugin: SettingsTabHost): void {
+export function renderWindowPanel(panel: HTMLElement, ctx: SettingsPanelContext): void {
   const doc = panel.ownerDocument;
-  const stack = element(doc, "div", "pzn-window-cards");
-  panel.append(stack);
+  const plugin = ctx.owner;
 
-  const card = (title: string, desc: string) => {
-    const box = element(doc, "div", "pzn-card");
-    new Setting(box).setName(title).setHeading();
-    if (desc) box.append(element(doc, "p", "pzn-muted", desc));
-    stack.append(box);
-    return box;
-  };
-  const fields = (parent: HTMLElement) => {
-    const grid = element(doc, "div", "pzn-form-fields");
-    parent.append(grid);
-    const field = (text: string, control: HTMLElement) => {
-      const label = element(doc, "label", "pzn-field");
-      label.append(element(doc, "span", "pzn-field-name", text), control);
-      grid.append(label);
-      return label;
-    };
-    return { grid, field };
-  };
-  const select = (value: string, options: Array<[string, string]>) => {
-    const el = element(doc, "select", "dropdown");
-    for (const [id, text] of options) {
-      const option = element(doc, "option", "", text);
-      option.value = id;
-      el.append(option);
-    }
-    el.value = value;
-    return el;
-  };
-  const number = (value: number, min: number, max: number) => {
+  const createNumberInput = (parent: HTMLElement, value: number, min: number, max: number) => {
     const el = element(doc, "input");
     el.type = "number";
     el.min = String(min);
     el.max = String(max);
     el.step = "10";
     el.value = String(value);
+    parent.append(el);
     return el;
   };
 
-  /* 卡片 1：尺寸记忆 */
-  const memory = card("窗口尺寸记忆", "记住拖动后的窗口大小与位置，下次打开设置直接恢复；首次使用按下面的宽高预置。");
-  const { field } = fields(memory);
-  const width = number(plugin.windowConfig.defaultWidth, 400, 7680);
-  const height = number(plugin.windowConfig.defaultHeight, 300, 4320);
-  field("默认宽度（px）", width);
-  field("默认高度（px）", height);
+  /* 卡片 1：窗口尺寸记忆 */
+  const memoryCard = ctx.card(
+    panel,
+    "窗口尺寸记忆",
+    "拖动设置窗口后自动记住尺寸与位置，下次打开直接恢复；下方默认值用于首次打开或重置记忆之后。",
+  );
+  const widthSetting = new Setting(memoryCard.body)
+    .setName("默认宽度（px）")
+    .setDesc(`首次打开或重置记忆后生效（范围 400–7680 px，默认 ${WINDOW_DEFAULTS.defaultWidth} px）`);
+  const widthInput = createNumberInput(widthSetting.controlEl, plugin.windowConfig.defaultWidth, 400, 7680);
+
+  const heightSetting = new Setting(memoryCard.body)
+    .setName("默认高度（px）")
+    .setDesc(`首次打开或重置记忆后生效（范围 300–4320 px，默认 ${WINDOW_DEFAULTS.defaultHeight} px）`);
+  const heightInput = createNumberInput(heightSetting.controlEl, plugin.windowConfig.defaultHeight, 300, 4320);
+
   const commitSize = () =>
     plugin
       .saveWindowConfig({
-        defaultWidth: clampNumber(width.value, 400, 7680, WINDOW_DEFAULTS.defaultWidth),
-        defaultHeight: clampNumber(height.value, 300, 4320, WINDOW_DEFAULTS.defaultHeight),
+        defaultWidth: clampNumber(widthInput.value, 400, 7680, WINDOW_DEFAULTS.defaultWidth),
+        defaultHeight: clampNumber(heightInput.value, 300, 4320, WINDOW_DEFAULTS.defaultHeight),
       })
       .then(() => {
-        width.value = String(plugin.windowConfig.defaultWidth);
-        height.value = String(plugin.windowConfig.defaultHeight);
+        widthInput.value = String(plugin.windowConfig.defaultWidth);
+        heightInput.value = String(plugin.windowConfig.defaultHeight);
       })
       .catch((error: Error) => new Notice(`保存失败：${error.message}`));
-  width.addEventListener("change", () => void commitSize());
-  height.addEventListener("change", () => void commitSize());
-  const memoryRow = element(doc, "div", "pzn-window-actions");
-  const remembered = element(doc, "span", "pzn-muted", "");
+
+  widthInput.addEventListener("change", () => void commitSize());
+  heightInput.addEventListener("change", () => void commitSize());
+
+  const memorySetting = new Setting(memoryCard.body).setName("当前记忆尺寸");
+  memorySetting.settingEl.classList.add("pzn-window-memory");
   const refreshRemembered = () => {
     const size = plugin.rememberedWindowSize();
-    remembered.textContent = `当前记忆 ${size.width} × ${size.height}`;
+    memorySetting.setDesc(`当前已记忆：${size.width} × ${size.height} px`);
   };
   refreshRemembered();
-  const reset = element(doc, "button", "pzn-text-button", "重置为默认");
-  reset.type = "button";
-  reset.addEventListener("click", () => {
-    plugin.resetSettingsWindowMemory();
-    refreshRemembered();
-  });
-  memoryRow.append(remembered, reset);
-  memory.append(memoryRow);
+  memorySetting.addButton((b) =>
+    b.setButtonText("重置为默认").onClick(() => {
+      plugin.resetSettingsWindowMemory();
+      refreshRemembered();
+    }),
+  );
 
-  /* 卡片 2：界面优化 */
-  const optimize = card("界面优化", "内容区与左侧导航的宽度档位；「官方默认」不覆盖任何样式。");
-  const optimizeFields = fields(optimize);
-  const contentWidth = select(plugin.windowConfig.contentWidth, [
-    ["follow", "跟随窗口 90%（推荐）"],
-    ["full", "全宽 100%"],
-    ["default", "官方默认 700px 居中"],
-  ]);
-  contentWidth.addEventListener("change", () => {
-    void plugin.saveWindowConfig({ contentWidth: contentWidth.value as WindowConfig["contentWidth"] });
-  });
-  optimizeFields.field("内容宽度", contentWidth);
-  const navMode = select(plugin.windowConfig.navMode, [
-    ["custom", "自定义宽度（拖动滑块）"],
-    ["follow", "跟随窗口 25%（无封顶）"],
-    ["official", "官方默认（封顶 250px）"],
-  ]);
-  optimizeFields.field("左侧导航宽度", navMode);
+  /* 卡片 2：内容与导航宽度 */
+  const layoutCard = ctx.card(
+    panel,
+    "内容与导航宽度",
+    "调节设置窗口内容区与左侧导航栏宽度，改动即时生效；选择「官方默认」时不注入额外样式。",
+  );
 
-  const sliderField = element(doc, "label", "pzn-field pzn-field-wide");
-  sliderField.append(element(doc, "span", "pzn-field-name", "左栏宽度"));
+  new Setting(layoutCard.body)
+    .setName("内容宽度")
+    .setDesc("控制设置页面主体区域的最大宽度档位")
+    .addDropdown((d) =>
+      d
+        .addOption("full", "全宽 100%（默认）")
+        .addOption("follow", "跟随窗口 90%")
+        .addOption("default", "官方默认 700px 居中")
+        .setValue(plugin.windowConfig.contentWidth)
+        .onChange((value) => {
+          void plugin.saveWindowConfig({ contentWidth: value as WindowConfig["contentWidth"] });
+        }),
+    );
+
+  let sliderSetting!: Setting;
+  let range!: HTMLInputElement;
+  let sliderValue!: HTMLElement;
+
+  const fillPercent = () =>
+    `${Math.round(((Number(range.value) - NAV_WIDTH_MIN) / (NAV_WIDTH_MAX - NAV_WIDTH_MIN)) * 100)}%`;
+
+  const syncSlider = () => {
+    const custom = plugin.windowConfig.navMode === "custom";
+    sliderSetting.settingEl.dataset.disabled = String(!custom);
+    range.disabled = !custom;
+    range.value = String(plugin.windowConfig.navWidthPx);
+    sliderValue.textContent = `${plugin.windowConfig.navWidthPx}px`;
+    range.style.setProperty("--pzn-slider-fill", fillPercent());
+  };
+
+  new Setting(layoutCard.body)
+    .setName("左侧导航宽度")
+    .setDesc("控制设置窗口左侧导航栏的宽度模式")
+    .addDropdown((d) =>
+      d
+        .addOption("custom", "自定义宽度（默认，滑块调节）")
+        .addOption("follow", "跟随窗口 25%（无封顶）")
+        .addOption("official", "官方默认（封顶 250px）")
+        .setValue(plugin.windowConfig.navMode)
+        .onChange((value) => {
+          void plugin.saveWindowConfig({ navMode: value as WindowConfig["navMode"] });
+          syncSlider();
+        }),
+    );
+
+  sliderSetting = new Setting(layoutCard.body)
+    .setName("自定义左栏宽度")
+    .setDesc("仅「自定义宽度」可用，拖动即时预览，松手自动保存（210–420px）");
   const sliderRow = element(doc, "div", "pzn-slider-row");
-  const range = element(doc, "input", "pzn-slider");
+  range = element(doc, "input", "pzn-slider");
   range.type = "range";
   range.min = String(NAV_WIDTH_MIN);
   range.max = String(NAV_WIDTH_MAX);
   range.step = String(NAV_WIDTH_STEP);
   range.value = String(plugin.windowConfig.navWidthPx);
   range.setAttribute("aria-label", "左侧导航宽度");
-  const value = element(doc, "span", "pzn-slider-value", `${plugin.windowConfig.navWidthPx}px`);
-  sliderRow.append(range, value);
-  sliderField.append(sliderRow);
-  optimizeFields.grid.append(sliderField);
-  const fillPercent = () =>
-    `${Math.round(((Number(range.value) - NAV_WIDTH_MIN) / (NAV_WIDTH_MAX - NAV_WIDTH_MIN)) * 100)}%`;
-  const syncSlider = () => {
-    const custom = plugin.windowConfig.navMode === "custom";
-    sliderField.dataset.disabled = String(!custom);
-    range.disabled = !custom;
-    range.value = String(plugin.windowConfig.navWidthPx);
-    value.textContent = `${plugin.windowConfig.navWidthPx}px`;
-    range.style.setProperty("--pzn-slider-fill", fillPercent());
-  };
+  sliderValue = element(doc, "span", "pzn-slider-value", `${plugin.windowConfig.navWidthPx}px`);
+  sliderRow.append(range, sliderValue);
+  sliderSetting.controlEl.append(sliderRow);
+
   syncSlider();
-  navMode.addEventListener("change", () => {
-    void plugin.saveWindowConfig({ navMode: navMode.value as WindowConfig["navMode"] });
-    syncSlider();
-  });
   range.addEventListener("input", () => {
     const px = clampNumber(range.value, NAV_WIDTH_MIN, NAV_WIDTH_MAX, plugin.windowConfig.navWidthPx);
-    value.textContent = `${px}px`;
+    sliderValue.textContent = `${px}px`;
     range.style.setProperty("--pzn-slider-fill", fillPercent());
     plugin.windowConfig.navWidthPx = px;
     plugin.applyWindowChrome(true);
@@ -148,12 +149,7 @@ export function renderWindowPanel(panel: HTMLElement, plugin: SettingsTabHost): 
     void plugin.saveWindowConfig({ navWidthPx: plugin.windowConfig.navWidthPx });
   });
 
-  optimize.append(
-    element(
-      doc,
-      "p",
-      "pzn-muted pzn-small",
-      "原 Amos Toolkit 的「设置窗口尺寸记忆」与「界面优化」已并入这里；MCP 样式探测服务已下线。",
-    ),
+  layoutCard.body.append(
+    element(doc, "p", "pzn-card-note", "宽度档位通过向窗口注入样式类与 CSS 变量生效，需配合 Amos 美化包等对应 CSS 片段使用。"),
   );
 }

@@ -32,13 +32,13 @@ export function renderUiPanel(
     panel.append(banner);
   }
 
-  const status = element(doc, "div", "ba-settings-status");
+  const status = ctx.statusCard(panel);
   new Setting(status)
-    .setName("显示已保存的中文")
+    .setName("启用已保存的界面汉化")
     .setDesc(
       ui.importedCount > 0
-        ? `随时切换中英文，已保存的词典会保留（已自动导入 ${ui.importedCount} 套旧词典）。`
-        : "随时切换中英文，已保存的词典会保留。",
+        ? `随时切换插件与主题界面的中英文显示，已保存的词典会保留（已自动导入 ${ui.importedCount} 套旧词典）。`
+        : "随时切换插件与主题界面的中英文显示，已保存的词典会保留。",
     )
     .addToggle((t) =>
       t
@@ -53,32 +53,25 @@ export function renderUiPanel(
           }
         }),
     );
-  panel.append(status);
 
-  const themeSection = ctx.section(
-    panel,
-    "theme",
-    "当前主题汉化",
-    "汉化当前主题在 Style Settings 中的标题、说明和选项。",
-    true,
-  );
+  const themeCard = ctx.card(panel, "当前主题汉化", "汉化当前主题在 Style Settings 中的标题、说明和选项。");
   const renderTheme = () => {
-    themeSection.body.replaceChildren();
+    themeCard.body.replaceChildren();
     const name = ui.currentThemeName();
     if (!name) {
-      themeSection.body.append(element(doc, "p", "", "当前使用默认主题，没有主题配置可汉化。"));
+      themeCard.body.append(element(doc, "p", "pzn-card-note", "当前使用默认主题，没有主题配置可汉化。"));
       return;
     }
     const id = themeId(name);
     const pack = ui.getPack(id);
-    const row = new Setting(themeSection.body)
+    const row = new Setting(themeCard.body)
       .setName(name)
       .setDesc(
         ui.busyId === id
           ? ui.progress
           : pack
             ? `${pack.enabled ? "中文已启用" : "已恢复英文"} · 已保存 ${Object.keys(pack.strings).length} 条`
-            : "未汉化 · 需要启用 Style Settings",
+            : "未汉化 · 需配合 Style Settings 生效",
       );
     row.addButton((b) =>
       b
@@ -113,29 +106,23 @@ export function renderUiPanel(
       );
     }
     if (ui.busyId === id) {
-      new Setting(themeSection.body)
+      new Setting(themeCard.body)
         .setName("主题汉化进行中")
         .setDesc(ui.progress)
         .addButton((b) => b.setButtonText("取消").onClick(() => ui.cancel()));
     }
-    themeSection.body.append(
-      element(doc, "p", "", "主题更新后可补翻新增。仅翻译配置文字，不修改主题文件或选项值；浏览设置不会联网。"),
+    themeCard.body.append(
+      element(doc, "p", "pzn-card-note", "主题更新后可补翻新增。仅翻译配置文字，不修改主题文件或选项值；浏览设置不会联网。"),
     );
   };
   renderTheme();
 
-  const pluginsSection = ctx.section(
-    panel,
-    "ui-plugins",
-    "插件汉化",
-    "查找英文插件，生成或管理已保存的界面中文词典。",
-    true,
-  );
-  const search = new Setting(pluginsSection.body).setName("查找插件");
+  const pluginsCard = ctx.card(panel, "插件汉化", "查找英文插件，生成或管理已保存的界面中文词典。");
+  const search = new Setting(pluginsCard.body).setName("查找插件");
   const listSummary = element(doc, "p", "ba-list-summary", "正在本地识别插件界面语言…");
   listSummary.setAttribute("aria-live", "polite");
   const list = element(doc, "div", "ba-plugin-list");
-  pluginsSection.body.append(listSummary, list);
+  pluginsCard.body.append(listSummary, list);
 
   let candidates = ui.manifests().filter((m) => ui.getPack(m.id));
   let ready = false;

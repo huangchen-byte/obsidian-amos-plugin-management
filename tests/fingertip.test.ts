@@ -358,7 +358,7 @@ describe("划词翻译控制器集成（触发模式、弹窗交互、冲突保�
     await vi.waitFor(() => {
       expect(plugin.data.fingertip.enabled).toBe(false);
     });
-    expect(noticeMessages).toContain("划词翻译：已关闭");
+    expect(noticeMessages).toContain("划词查译：已关闭");
 
     mockSelection(document, "apple");
     const reqSpy = vi.fn(async () => ({ status: 200, json: {} }));

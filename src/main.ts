@@ -202,7 +202,7 @@ export default class PluginChineseNotes extends Plugin implements TranslatorHost
     });
     this.addCommand({
       id: "toggle-fingertip-translation",
-      name: "开启／关闭划词翻译",
+      name: "开启／关闭划词查译",
       callback: () => {
         if (this.fingertip.hasConflict()) {
           new Notice(`请先停用旧版插件「${this.fingertip.conflictId}」并重载 Obsidian`);
@@ -211,7 +211,7 @@ export default class PluginChineseNotes extends Plugin implements TranslatorHost
         const next = !this.data.fingertip.enabled;
         void this.saveFingertipConfig({ enabled: next })
           .then(() => {
-            new Notice(next ? "划词翻译：已开启" : "划词翻译：已关闭");
+            new Notice(next ? "划词查译：已开启" : "划词查译：已关闭");
           })
           .catch((e: unknown) => {
             new Notice(e instanceof Error ? e.message : String(e));

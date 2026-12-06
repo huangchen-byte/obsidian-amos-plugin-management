@@ -3,7 +3,7 @@ import { DAILY_BUDGET, needsAIAnalysis, needsTranslation } from "../notes/model"
 import { providerFor } from "../services";
 import { element } from "../shared/dom";
 import type { InstalledManifestInfo } from "../shared/types";
-import type { SettingsTabHost } from "./types";
+import type { SettingsPanelContext, SettingsTabHost } from "./types";
 
 export interface NotesPanelRefs {
   freeButton: HTMLButtonElement;
@@ -12,18 +12,19 @@ export interface NotesPanelRefs {
   aiStatus: HTMLElement;
   notesProgress: HTMLElement;
   notesProgressText: HTMLElement;
-  uiProgress: HTMLElement;
-  uiProgressText: HTMLElement;
+  freeProgress: HTMLElement;
+  freeProgressText: HTMLElement;
   quotaText: HTMLElement;
   quotaMeter: HTMLProgressElement;
 }
 
 export function renderNotesPanel(
   panel: HTMLElement,
-  owner: SettingsTabHost,
+  ctx: SettingsPanelContext,
   onRunBatch: (mode: "translation" | "ai") => void,
 ): NotesPanelRefs {
   const doc = panel.ownerDocument;
+  const owner = ctx.owner;
   const button = (parent: HTMLElement, text: string, callback: () => void, className = "") => {
     const el = element(doc, "button", className, text);
     el.type = "button";
@@ -32,44 +33,46 @@ export function renderNotesPanel(
     return el;
   };
 
-  panel.append(element(doc, "p", "pzn-mode-caption", "为已安装插件补充中文别名与用途说明，个人备注始终优先。"));
-  const aiSection = element(doc, "div", "pzn-card pzn-ai-step");
-  new Setting(aiSection).setName("AI 翻译名称与使用说明").setHeading();
-  aiSection.append(
-    element(doc, "p", "pzn-muted", "依据插件介绍与作者公开资料生成，复用「AI引擎配置」中的 AI 模型配置，不覆盖个人备注。"),
+  const aiCard = ctx.card(
+    panel,
+    "AI 生成名称与说明",
+    "依据插件介绍与公开 README 生成，复用「AI引擎配置」中的 AI 模型，不覆盖个人备注。",
   );
-  const aiStatus = element(doc, "p", "pzn-result-status");
-  aiStatus.setAttribute("role", "status");
-  const aiButton = element(doc, "button", "pzn-primary", "AI 翻译名称与使用说明");
-  aiButton.type = "button";
-  aiButton.addEventListener("click", () => onRunBatch("ai"));
-  const aiActions = element(doc, "div", "pzn-card-actions");
-  aiActions.append(aiStatus, aiButton);
-  aiSection.append(aiActions);
+  aiCard.card.classList.add("pzn-notes-ai-card");
+  let aiButton!: HTMLButtonElement;
+  const aiSetting = new Setting(aiCard.body)
+    .setName("批量生成状态")
+    .addButton((b) => {
+      b.setButtonText("AI 生成名称与说明")
+        .setCta()
+        .onClick(() => onRunBatch("ai"));
+      aiButton = b.buttonEl;
+    });
+  aiSetting.descEl.setAttribute("role", "status");
+  const aiStatus = aiSetting.descEl;
 
   const notesProgress = element(doc, "div", "pzn-task");
   const notesProgressText = element(doc, "span");
   notesProgressText.setAttribute("role", "status");
   notesProgress.append(notesProgressText);
   button(notesProgress, "停止", () => owner.cancelTask(), "pzn-text-button");
+  aiCard.body.append(notesProgress);
 
-  const freeSection = element(doc, "div", "pzn-card pzn-free-card");
-  new Setting(freeSection).setName("免费翻译服务").setHeading();
-  freeSection.append(element(doc, "p", "pzn-muted", "无需密钥，按需补齐插件列表中缺少的中文资料，保留已有中文与个人备注。"));
-  const freeStatus = element(doc, "p", "pzn-result-status");
-  freeStatus.setAttribute("role", "status");
-  const freeButton = element(doc, "button", "pzn-primary", "免费补全名称与使用说明");
-  freeButton.type = "button";
-  freeButton.addEventListener("click", () => onRunBatch("translation"));
-  const freeActions = element(doc, "div", "pzn-card-actions");
-  freeActions.append(freeStatus, freeButton);
-  freeSection.append(freeActions);
-
-  const uiProgress = element(doc, "div", "pzn-task");
-  const uiProgressText = element(doc, "span");
-  uiProgressText.setAttribute("role", "status");
-  uiProgress.append(uiProgressText);
-  button(uiProgress, "停止", () => owner.cancelTask(), "pzn-text-button");
+  const freeCard = ctx.card(
+    panel,
+    "免费补全名称与说明",
+    "无需密钥，通过 MyMemory 免费接口按需补齐缺失的中文别名与说明，保留已有中文与个人备注。",
+  );
+  freeCard.card.classList.add("pzn-notes-free-card");
+  let freeButton!: HTMLButtonElement;
+  const freeSetting = new Setting(freeCard.body)
+    .setName("缺失项检测")
+    .addButton((b) => {
+      b.setButtonText("免费补全名称与说明").onClick(() => onRunBatch("translation"));
+      freeButton = b.buttonEl;
+    });
+  freeSetting.descEl.setAttribute("role", "status");
+  const freeStatus = freeSetting.descEl;
 
   const quota = element(doc, "div", "pzn-quota");
   const quotaHeader = element(doc, "div", "pzn-quota-header");
@@ -78,9 +81,19 @@ export function renderNotesPanel(
   const quotaMeter = element(doc, "progress", "pzn-quota-meter");
   quotaMeter.max = DAILY_BUDGET;
   quotaMeter.setAttribute("aria-label", "今日免费翻译额度使用量");
-  quota.append(quotaHeader, quotaMeter, element(doc, "small", "pzn-muted", "名称与说明的翻译共用额度，已有译文不消耗额度。"));
+  quota.append(
+    quotaHeader,
+    quotaMeter,
+    element(doc, "small", "pzn-muted", "名称与说明共用每日 4,500 字符限额（按 UTC 自然日重置），已有译文不消耗额度。"),
+  );
 
-  panel.append(aiSection, notesProgress, quota, freeSection, uiProgress);
+  const freeProgress = element(doc, "div", "pzn-task");
+  const freeProgressText = element(doc, "span");
+  freeProgressText.setAttribute("role", "status");
+  freeProgress.append(freeProgressText);
+  button(freeProgress, "停止", () => owner.cancelTask(), "pzn-text-button");
+
+  freeCard.body.append(quota, freeProgress);
 
   return {
     freeButton,
@@ -89,8 +102,8 @@ export function renderNotesPanel(
     aiStatus,
     notesProgress,
     notesProgressText,
-    uiProgress,
-    uiProgressText,
+    freeProgress,
+    freeProgressText,
     quotaText,
     quotaMeter,
   };
@@ -127,16 +140,16 @@ export function refreshNotesPanel(
             ? "中文名称与说明已齐全，无需免费翻译。"
             : `有 ${missing} 个插件缺少中文名称或说明。`);
 
-  refs.aiButton.textContent = aiMissing === null ? "AI 翻译名称与使用说明" : `AI 翻译名称与使用说明（${aiMissing} 个）`;
+  refs.aiButton.textContent = aiMissing === null ? "AI 生成名称与说明" : `AI 生成名称与说明（${aiMissing} 个）`;
   refs.aiButton.disabled = busy || machineOnly || !owner.isAIReady() || aiMissing === null || aiMissing === 0;
   refs.aiStatus.textContent =
     notesRunning && run?.kind === "notes-ai"
       ? ""
       : messages.ai ||
         (machineOnly
-          ? `当前服务为「${activeServiceDef.name}」，仅支持界面汉化；如需生成插件简介请切回 AI 服务。`
+          ? `当前服务为「${activeServiceDef.name}」，支持插件界面汉化与划词整句翻译；生成插件译注请到「AI引擎配置」切换为 AI 服务。`
           : !owner.isAIReady()
-            ? "尚未配置或验证 AI 服务，请先到「AI引擎配置」页签保存并测试。"
+            ? "尚未配置或验证 AI 服务，请先到「AI引擎配置」保存并测试。"
             : aiMissing === null
               ? "正在读取插件清单…"
               : aiMissing === 0
@@ -153,8 +166,8 @@ export function refreshNotesPanel(
       ? "正在停止 AI 翻译…"
       : run?.taskName || "正在使用 AI 翻译…"
     : "";
-  refs.uiProgress.hidden = !freeRunning;
-  refs.uiProgressText.textContent = freeRunning
+  refs.freeProgress.hidden = !freeRunning;
+  refs.freeProgressText.textContent = freeRunning
     ? run?.cancelled
       ? "正在停止免费翻译…"
       : run?.taskName || "正在使用免费服务翻译…"

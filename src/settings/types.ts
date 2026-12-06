@@ -38,10 +38,40 @@ export interface SectionHandle {
   body: HTMLElement;
 }
 
+export interface CardHandle {
+  card: HTMLElement;
+  head: HTMLElement;
+  title: HTMLElement;
+  desc: HTMLElement;
+  body: HTMLElement;
+}
+
 export interface SettingsPanelContext {
   owner: SettingsTabHost;
   section(el: HTMLElement, id: string, title: string, description: string, initial?: boolean): SectionHandle;
+  card(el: HTMLElement, title: string, description?: string): CardHandle;
+  statusCard(el: HTMLElement): HTMLElement;
   refreshUI(): void;
+}
+
+export function createCard(el: HTMLElement, title: string, description = ""): CardHandle {
+  const doc = el.ownerDocument;
+  const card = element(doc, "section", "pzn-card");
+  const head = element(doc, "div", "pzn-card-head");
+  const titleEl = element(doc, "h3", "pzn-card-title", title);
+  const desc = element(doc, "p", "pzn-card-desc", description);
+  desc.hidden = !description;
+  head.append(titleEl, desc);
+  const body = element(doc, "div", "pzn-card-body");
+  card.append(head, body);
+  el.append(card);
+  return { card, head, title: titleEl, desc, body };
+}
+
+export function createStatusCard(el: HTMLElement): HTMLElement {
+  const card = element(el.ownerDocument, "div", "pzn-status-card");
+  el.append(card);
+  return card;
 }
 
 export function createCollapsibleSection(
@@ -53,7 +83,7 @@ export function createCollapsibleSection(
   initial = false,
 ): SectionHandle {
   const doc = el.ownerDocument;
-  const details = element(doc, "details", "ba-settings-section");
+  const details = element(doc, "details", "ba-settings-section pzn-disclosure");
   details.open = opened.get(id) ?? initial;
   const summary = element(doc, "summary");
   const label = element(doc, "span", "ba-section-label");

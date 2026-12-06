@@ -82,6 +82,10 @@ describe("统一翻译与 AI 服务配置", () => {
       serviceTransport("deepl", defaultProfile("deepl"), "KEY")(req, new AbortController().signal),
     ).rejects.toThrow(/翻译服务/);
 
+    expect(() =>
+      resolveApiKey("deepseek", { ...defaultProfile("deepseek"), secretId: "missing" }, { getSecret: () => null }, true),
+    ).toThrow(/AI引擎配置/);
+
     setRequestHandler(async () => ({ status: 200, json: { code: 200, data: "本地译文" } }));
     const resX = (await serviceTransport("deeplx", defaultProfile("deeplx"), "TOKEN")(
       { messages: [{ role: "user", content: JSON.stringify([{ id: "0", text: "First" }]) }] },
