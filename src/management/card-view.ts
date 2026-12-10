@@ -1,6 +1,6 @@
 import { setIcon, type App } from "obsidian";
 import type { PluginData } from "../data";
-import { displayAlias, displayDescription, getNote, isChineseDescription } from "../notes/model";
+import { displayAlias, displayDescription, getNote, isChineseDescription } from "../notes";
 import { rowUpdateButton, updateTargetOf, updateVersionOf } from "../release-notes";
 import { element, formatDate, type InstalledManifestInfo, type ManagementConfig } from "../shared";
 import { ROW_SELECTOR, rowEnabled } from "./model";

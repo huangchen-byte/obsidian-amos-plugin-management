@@ -4,7 +4,7 @@ import {
   analyzePluginNote,
   type NoteStatusKind,
   type PluginNoteAnalysis,
-} from "../notes/model";
+} from "../notes";
 import { providerFor } from "../services";
 import { createButton, element, type InstalledManifestInfo } from "../shared";
 import { createFilterToolbar, createPluginTile, createTaskProgressBar } from "./components";

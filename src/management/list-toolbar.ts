@@ -1,5 +1,5 @@
 import type { PluginData } from "../data";
-import { displayAlias, getNote } from "../notes/model";
+import { displayAlias, getNote } from "../notes";
 import { updateVersionOf } from "../release-notes";
 import { element, setSelectOptions, type InstalledManifestInfo, type ManagementConfig } from "../shared";
 import type { PluginCardManager } from "./card-view";

@@ -1,6 +1,6 @@
-import { fingertipData, type FingertipConfig } from "../fingertip/types";
-import { managementData } from "../management/model";
-import { validText } from "../notes/model";
+import { fingertipData, type FingertipConfig } from "../fingertip";
+import { managementData } from "../management";
+import { validText } from "../notes";
 import { DEFAULT_SETTINGS, PROVIDERS, checkedSettings, type ServiceId, type ServiceProfile } from "../services";
 import {
   isRecord,
@@ -9,7 +9,7 @@ import {
   type NoteEntry,
   type WindowConfig,
 } from "../shared";
-import { windowData } from "../window-chrome/config";
+import { windowData } from "../window-chrome";
 
 export interface PluginData {
   schemaVersion: number;

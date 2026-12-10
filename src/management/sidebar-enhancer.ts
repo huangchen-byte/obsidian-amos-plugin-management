@@ -1,5 +1,5 @@
 import type { PluginData } from "../data";
-import { displayAlias, getNote } from "../notes/model";
+import { displayAlias, getNote } from "../notes";
 import { element, type InstalledManifestInfo } from "../shared";
 import { sortPlugins } from "./model";
 

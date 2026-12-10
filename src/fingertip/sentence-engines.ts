@@ -1,6 +1,11 @@
 import type { RequestUrlResponse } from "obsidian";
-import { SERVICES, type ServiceId, type ServiceProfile } from "../services/registry";
-import { serviceError, validateProfile } from "../services/validation";
+import {
+  SERVICES,
+  serviceError,
+  validateProfile,
+  type ServiceId,
+  type ServiceProfile,
+} from "../services";
 import { isRecord, safeReadJson } from "../shared";
 import { BING_EDGE_UA, getBingSession, parseBingAuth, resetBingSessionCache, type BingSession } from "./bing-session";
 import type { TranslationDirection } from "./classifier";

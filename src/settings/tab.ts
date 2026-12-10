@@ -1,5 +1,5 @@
 import { PluginSettingTab, Setting, type App, type SettingDefinitionItem } from "obsidian";
-import { analyzePluginNote } from "../notes/model";
+import { analyzePluginNote } from "../notes";
 import {
   defaultProfile,
   inferProvider,

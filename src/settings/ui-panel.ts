@@ -1,5 +1,5 @@
 import { Notice, Setting } from "obsidian";
-import { displayAlias, getNote } from "../notes/model";
+import { displayAlias, getNote } from "../notes";
 import { createButton, element } from "../shared";
 import { themeId } from "../ui-translator";
 import {
