@@ -11,9 +11,12 @@
     "url": "https://github.com/huangchen-byte/obsidian-amos-plugin-management.git"
   },
   "scripts": {
-    "check": "tsc --noEmit",
+    "typecheck": "tsc --noEmit",
+    "lint": "node scripts/check-boundaries.mjs",
+    "check": "tsc --noEmit && node scripts/check-boundaries.mjs",
     "build": "node scripts/build.mjs",
-    "test": "vitest run --pool=forks"
+    "test": "vitest run --pool=forks",
+    "verify": "npm run check && npm run build && npm run test"
   },
   "dependencies": {
     "acorn": "^8.19.0"
