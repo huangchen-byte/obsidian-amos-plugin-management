@@ -20,6 +20,7 @@ import {
   SERVICES,
   assertOriginKeySafe,
   checkedSettings,
+  fetchServiceModels as fetchModelsFromService,
   resolveApiKey,
   type ServiceId,
   type ServiceProfile,
@@ -138,7 +139,6 @@ export default class PluginChineseNotes extends Plugin implements TranslatorHost
         app: this.app,
         getData: () => this.data,
         isStopped: () => this.stopped,
-        getEditors: () => this.editors,
         installedManifests: () => this.installedManifests(),
         saveManagement: (change) => this.saveManagement(change),
         openGroupManager: () => this.openGroupManager(),
@@ -406,7 +406,8 @@ export default class PluginChineseNotes extends Plugin implements TranslatorHost
   }
 
   fetchServiceModels(id: ServiceId, profile: ServiceProfile): Promise<string[]> {
-    return this.notes.fetchServiceModels(id, profile);
+    if (this.stopped) return Promise.reject(new Error("插件已卸载"));
+    return fetchModelsFromService(id, profile, this.app.secretStorage);
   }
 
   testServiceConnection(id: ServiceId, profile: ServiceProfile): Promise<string> {

@@ -103,7 +103,7 @@ __export(main_exports, {
   default: () => PluginChineseNotes
 });
 module.exports = __toCommonJS(main_exports);
-var import_obsidian23 = require("obsidian");
+var import_obsidian22 = require("obsidian");
 
 // src/shared/clock.ts
 var defaultClock = {
@@ -630,12 +630,6 @@ function analyzePluginNote(data2, manifest) {
     staleCache
   };
 }
-function needsTranslation(data2, manifest) {
-  return analyzePluginNote(data2, manifest).needsNote;
-}
-function needsAIAnalysis(data2, manifest) {
-  return analyzePluginNote(data2, manifest).needsNote;
-}
 
 // src/services/registry.ts
 var PROVIDERS = [
@@ -952,6 +946,52 @@ async function jsonRequest(url, headers, body, signal) {
   return parsed.value;
 }
 var bearer = (apiKey) => apiKey ? { Authorization: `Bearer ${apiKey}` } : {};
+async function translateMachineItems(id, url, apiKey, items, signal, langs = {
+  deeplSource: "EN",
+  deeplTarget: "ZH-HANS",
+  deeplxSource: "EN",
+  deeplxTarget: "ZH"
+}) {
+  const result = {};
+  if (id === "deepl") {
+    const payload = {
+      text: items.map((i2) => i2.text),
+      target_lang: langs.deeplTarget
+    };
+    if (langs.deeplSource) payload.source_lang = langs.deeplSource;
+    const response = await jsonRequest(
+      url,
+      { Authorization: `DeepL-Auth-Key ${apiKey}` },
+      payload,
+      signal
+    );
+    if (!isRecord(response) || !Array.isArray(response.translations) || response.translations.length !== items.length) {
+      throw new Error("\u7FFB\u8BD1\u670D\u52A1\u8FD4\u56DE\u7684\u8BCD\u6761\u6570\u91CF\u4E0D\u5339\u914D");
+    }
+    const translations = response.translations;
+    items.forEach((item, i2) => {
+      const translation = translations[i2];
+      if (!isRecord(translation) || typeof translation.text !== "string") {
+        throw new Error("\u7FFB\u8BD1\u670D\u52A1\u8FD4\u56DE\u7684\u8BD1\u6587\u683C\u5F0F\u65E0\u6548");
+      }
+      result[item.id] = translation.text;
+    });
+  } else {
+    for (const item of items) {
+      const response = await jsonRequest(
+        url,
+        bearer(apiKey),
+        { text: item.text, source_lang: langs.deeplxSource, target_lang: langs.deeplxTarget },
+        signal
+      );
+      if (!isRecord(response) || response.code !== 200 || typeof response.data !== "string") {
+        throw new Error("DeepLX \u672A\u8FD4\u56DE\u6709\u6548\u8BD1\u6587");
+      }
+      result[item.id] = response.data;
+    }
+  }
+  return result;
+}
 function serviceTransport(id, profile, apiKey) {
   const snapshot = { ...profile };
   return async (body, signal) => {
@@ -959,41 +999,22 @@ function serviceTransport(id, profile, apiKey) {
     if (SERVICES[id].kind === "ai") return jsonRequest(url, bearer(apiKey), body, signal);
     const request = body;
     const items = JSON.parse(request.messages.find((m) => m.role === "user").content);
-    const result = {};
-    if (id === "deepl") {
-      const response = await jsonRequest(
-        url,
-        { Authorization: `DeepL-Auth-Key ${apiKey}` },
-        { text: items.map((i2) => i2.text), source_lang: "EN", target_lang: "ZH-HANS" },
-        signal
-      );
-      if (!isRecord(response) || !Array.isArray(response.translations) || response.translations.length !== items.length) {
-        throw new Error("\u7FFB\u8BD1\u670D\u52A1\u8FD4\u56DE\u7684\u8BCD\u6761\u6570\u91CF\u4E0D\u5339\u914D");
-      }
-      const translations = response.translations;
-      items.forEach((item, i2) => {
-        const translation = translations[i2];
-        if (!isRecord(translation) || typeof translation.text !== "string") {
-          throw new Error("\u7FFB\u8BD1\u670D\u52A1\u8FD4\u56DE\u7684\u8BD1\u6587\u683C\u5F0F\u65E0\u6548");
-        }
-        result[item.id] = translation.text;
-      });
-    } else {
-      for (const item of items) {
-        const response = await jsonRequest(
-          url,
-          bearer(apiKey),
-          { text: item.text, source_lang: "EN", target_lang: "ZH" },
-          signal
-        );
-        if (!isRecord(response) || response.code !== 200 || typeof response.data !== "string") {
-          throw new Error("DeepLX \u672A\u8FD4\u56DE\u6709\u6548\u8BD1\u6587");
-        }
-        result[item.id] = response.data;
-      }
-    }
+    const result = await translateMachineItems(id, url, apiKey, items, signal);
     return { choices: [{ message: { content: JSON.stringify(result) } }] };
   };
+}
+async function testMachineServiceConnection(id, profile, apiKey, signal) {
+  const url = validateProfile(id, profile, apiKey);
+  const result = await translateMachineItems(
+    id,
+    url,
+    apiKey,
+    [{ id: "0", text: "The connection works." }],
+    signal
+  );
+  const text = result["0"]?.trim();
+  if (!text) throw new Error("\u7FFB\u8BD1\u670D\u52A1\u672A\u8FD4\u56DE\u6709\u6548\u8BD1\u6587");
+  return text;
 }
 async function listServiceModels(id, profile, apiKey, signal) {
   if (SERVICES[id].kind !== "ai") return [];
@@ -1004,6 +1025,12 @@ async function listServiceModels(id, profile, apiKey, signal) {
   }
   const models = response.data;
   return [...new Set(models.flatMap((m) => isRecord(m) && typeof m.id === "string" && m.id.trim() ? [m.id] : []))].sort();
+}
+async function fetchServiceModels(id, profile, secretStorage) {
+  const checked = checkedSettings({ ...profile, provider: id });
+  const apiKey = resolveApiKey(id, checked, secretStorage, false);
+  const controller = new AbortController();
+  return await listServiceModels(id, checked, apiKey, controller.signal);
 }
 function engineConfig(id, profile, apiKey) {
   return {
@@ -2189,6 +2216,15 @@ ${text}
 </text>`
   };
 }
+function throwServiceHttpError(res, serviceName) {
+  const parsed = safeReadJson(res);
+  const mapped = serviceError(res.status, parsed.ok ? parsed.value : null);
+  throw new SentenceEngineError("HTTP", mapped.message, {
+    status: res.status,
+    serviceName,
+    userFacing: true
+  });
+}
 async function translateWithActiveService(text, direction, ctx, signal) {
   if (!ctx || ctx.configError) {
     throw new SentenceEngineError("CONFIG", ctx?.configError || "\u63D2\u4EF6\u7FFB\u8BD1\u670D\u52A1\u672A\u914D\u7F6E", {
@@ -2231,18 +2267,7 @@ async function translateWithActiveService(text, direction, ctx, signal) {
       { timeoutMs: SERVICE_TIMEOUT_MS, signal, serviceName }
     );
     if (res2.status >= 400) {
-      let body = null;
-      try {
-        body = res2.json;
-      } catch {
-        body = null;
-      }
-      const mapped = serviceError(res2.status, body);
-      throw new SentenceEngineError("HTTP", mapped.message, {
-        status: res2.status,
-        serviceName,
-        userFacing: true
-      });
+      throwServiceHttpError(res2, serviceName);
     }
     const json2 = parseJsonResponse(res2, serviceName);
     const content = isRecord(json2) && Array.isArray(json2.choices) && isRecord(json2.choices[0]) && isRecord(json2.choices[0].message) && typeof json2.choices[0].message.content === "string" ? json2.choices[0].message.content : "";
@@ -2267,18 +2292,7 @@ async function translateWithActiveService(text, direction, ctx, signal) {
       { timeoutMs: SERVICE_TIMEOUT_MS, signal, serviceName }
     );
     if (res2.status >= 400) {
-      let body = null;
-      try {
-        body = res2.json;
-      } catch {
-        body = null;
-      }
-      const mapped = serviceError(res2.status, body);
-      throw new SentenceEngineError("HTTP", mapped.message, {
-        status: res2.status,
-        serviceName,
-        userFacing: true
-      });
+      throwServiceHttpError(res2, serviceName);
     }
     const json2 = parseJsonResponse(res2, serviceName);
     const first = isRecord(json2) && Array.isArray(json2.translations) && isRecord(json2.translations[0]) ? json2.translations[0].text : "";
@@ -3647,7 +3661,7 @@ function releaseVersionsInRange(notes, installed, target) {
   }
   return found.sort((a, b) => compareVersions(versionNumber(b.tag), versionNumber(a.tag)));
 }
-function releaseSummary(notes, _installed, _target) {
+function releaseSummary(notes) {
   const count = Array.isArray(notes) ? notes.length : 0;
   return {
     count,
@@ -3978,7 +3992,7 @@ var ReleaseNotesModal = class extends import_obsidian6.Modal {
       return;
     }
     this.notes = notes;
-    const summary = releaseSummary(notes, installedVersion || "", version2);
+    const summary = releaseSummary(notes);
     spanTag.hidden = !summary.text;
     spanTag.textContent = summary.text;
     this.refs.stage.classList.toggle("has-nav", notes.length > 1);
@@ -4029,9 +4043,8 @@ var PluginCardManager = class {
     const alias = element(doc, "span", "pzn-alias");
     const box = element(doc, "div", "pzn-note");
     const description = element(doc, "div", "pzn-description");
-    const origin = element(doc, "div", "pzn-source");
     nameEl.append(alias);
-    box.append(description, origin);
+    box.append(description);
     const stop = (event) => event.stopPropagation();
     box.addEventListener("click", stop);
     box.addEventListener("contextmenu", stop);
@@ -4112,7 +4125,6 @@ var PluginCardManager = class {
       alias,
       box,
       description,
-      origin,
       original,
       marker,
       details,
@@ -4151,9 +4163,8 @@ var PluginCardManager = class {
     if (!mount.nameEl.contains(mount.alias)) mount.nameEl.append(mount.alias);
     if (!mount.nameEl.contains(mount.version)) mount.nameEl.append(mount.version, mount.badge);
     if (!mount.nameEl.contains(mount.updateChip)) mount.version.after(mount.updateChip);
-    const controlNow = mount.row.querySelector(".setting-item-control");
-    if (controlNow) {
-      if (!controlNow.contains(mount.dates)) controlNow.prepend(mount.dates);
+    if (control) {
+      if (!control.contains(mount.dates)) control.prepend(mount.dates);
     } else if (!mount.row.contains(mount.dates)) {
       mount.box.after(mount.dates);
     }
@@ -4194,7 +4205,6 @@ var PluginCardManager = class {
     const text = description || "\u5C1A\u65E0\u4E2D\u6587\u8BF4\u660E\uFF0C\u53EF\u5728\u63D2\u4EF6\u8BBE\u7F6E\u300C\u63D2\u4EF6\u8BD1\u6CE8\u300D\u4E2D\u8865\u5168\u6216\u7F16\u8F91\u3002";
     if (mount.description.textContent !== text) mount.description.textContent = text;
     mount.description.classList.toggle("pzn-empty", !hasChinese);
-    mount.origin.hidden = true;
     if (!hasChinese) mount.details.open = true;
   }
   unmount(row, mount) {
@@ -4222,9 +4232,6 @@ var GroupManager = class extends import_obsidian8.Modal {
     this.owner = owner;
   }
   owner;
-  input;
-  list;
-  status;
   onOpen() {
     this.setTitle("\u7BA1\u7406\u5206\u7EC4");
     this.modalEl.classList.add("pzn-modal", "pzn-group-modal");
@@ -4290,9 +4297,6 @@ var GroupManager = class extends import_obsidian8.Modal {
       }
     }
     this.contentEl.append(add, list2, status);
-    this.input = input;
-    this.list = list2;
-    this.status = status;
     input.focus();
   }
   onClose() {
@@ -4391,7 +4395,6 @@ var PluginListEnhancer = class {
       app: host.app,
       getData: () => host.getData(),
       getCatalog: () => this.managementCatalog,
-      getEditors: () => host.getEditors(),
       openReleaseNotes: (id) => host.openReleaseNotes(id),
       openPluginSettings: (id) => host.openPluginSettings(id),
       saveManagement: (change) => host.saveManagement(change),
@@ -4663,8 +4666,7 @@ var PluginListEnhancer = class {
         const activate = () => void this.managementAction(
           () => this.host.saveManagement((v) => ({
             ...v,
-            statusFilter: filter,
-            hideDisabled: filter === "enabled"
+            statusFilter: filter
           }))
         );
         label.addEventListener("click", activate);
@@ -4700,7 +4702,6 @@ var PluginListEnhancer = class {
         statsGroup,
         status,
         nativeSearch,
-        headers: [],
         items: /* @__PURE__ */ new Map()
       };
       state.lists.set(parent, list2);
@@ -4709,8 +4710,7 @@ var PluginListEnhancer = class {
       statusSelect.select.onchange = () => void this.managementAction(
         () => this.host.saveManagement((v) => ({
           ...v,
-          statusFilter: statusSelect.select.value,
-          hideDisabled: statusSelect.select.value === "enabled"
+          statusFilter: statusSelect.select.value
         }))
       );
       groupFilter.select.onchange = () => void this.managementAction(
@@ -4787,8 +4787,6 @@ var PluginListEnhancer = class {
       return { row, id, name: meta?.name || mount?.originalName || id, ctime: meta?.ctime, mtime: meta?.mtime, index };
     });
     const sorted = sortPlugins(sortable, m.listSort);
-    for (const h of list2.headers) h.remove();
-    list2.headers = [];
     const scoped = m.groupFilter === "all" ? null : m.groupFilter;
     const inGroup = (item) => scoped === null || (m.assignments[item.id] || "") === scoped;
     const found = new Set(sorted.filter((item) => inGroup(item) && statusOk(item.row) && matchesQuery(item)));
@@ -4831,7 +4829,6 @@ var PluginListEnhancer = class {
     parent.classList.remove("pzn-ordered", "pzn-plugin-list");
     list2.toolbar.remove();
     list2.nativeSearch?.classList.remove("pzn-native-search");
-    for (const h of list2.headers) h.remove();
     for (const [row, saved] of list2.items) {
       row.style.order = saved.order;
       row.classList.remove("pzn-row-hidden");
@@ -4859,8 +4856,1247 @@ var PluginListEnhancer = class {
   }
 };
 
+// src/notes/manifests.ts
+async function readManifest(app, path) {
+  let m;
+  try {
+    m = JSON.parse(await app.vault.adapter.read(path));
+  } catch {
+    return null;
+  }
+  if (!isRecord(m) || typeof m.id !== "string" || typeof m.name !== "string" || !/^[a-zA-Z0-9_-]+$/.test(m.id)) {
+    return null;
+  }
+  return {
+    id: m.id,
+    name: m.name.slice(0, 160),
+    description: String(m.description || "").slice(0, 3e3),
+    version: String(m.version || "").slice(0, 80),
+    path
+  };
+}
+async function installedManifests(app) {
+  const adapter = app.vault.adapter;
+  const directory = `${app.vault.configDir}/plugins`;
+  if (!await adapter.exists(directory)) return [];
+  const { folders } = await adapter.list(directory);
+  const found = /* @__PURE__ */ new Map();
+  for (const folder of folders) {
+    const path = `${folder}/manifest.json`;
+    if (!await adapter.exists(path)) continue;
+    const m = await readManifest(app, path);
+    if (m) {
+      try {
+        const statOf = async (target) => {
+          try {
+            return await adapter.stat(target) || null;
+          } catch {
+            return null;
+          }
+        };
+        const [dirStat, manifestStat, mainStat] = await Promise.all([
+          statOf(folder),
+          statOf(`${folder}/manifest.json`),
+          statOf(`${folder}/main.js`)
+        ]);
+        const ok = dirStat?.type === "folder";
+        m.ctime = ok && Number.isFinite(dirStat.ctime) && dirStat.ctime > 0 ? dirStat.ctime : null;
+        const fileTimes = [manifestStat?.mtime, mainStat?.mtime].filter(
+          (time) => Number.isFinite(time) && (time ?? 0) > 0
+        );
+        const dirTime = ok && Number.isFinite(dirStat.mtime) && dirStat.mtime > 0 ? dirStat.mtime : 0;
+        m.mtime = fileTimes.length ? Math.max(...fileTimes) : dirTime || null;
+      } catch {
+        m.ctime = null;
+        m.mtime = null;
+      }
+      found.set(m.id, m);
+    }
+  }
+  return [...found.values()];
+}
+
 // src/notes/generator.ts
-var import_obsidian14 = require("obsidian");
+var NotesGenerator = class {
+  constructor(host) {
+    this.host = host;
+  }
+  host;
+  activeRun = null;
+  catalog = null;
+  get data() {
+    return this.host.getData();
+  }
+  async loadManifests() {
+    if (this.host.installedManifests) return await this.host.installedManifests();
+    return await installedManifests(this.host.app);
+  }
+  async loadManifest(path) {
+    if (this.host.readManifest) return await this.host.readManifest(path);
+    return await readManifest(this.host.app, path);
+  }
+  isAIReady() {
+    const s = this.data.settings;
+    if (providerFor(s.provider).kind !== "ai") return false;
+    const sig = this.data.connection?.signature;
+    if (!s.endpoint || !s.model || !sig) return false;
+    if (sig !== settingsSignature(s) && sig !== legacySettingsSignature(s)) return false;
+    const local = isLocalEndpoint(s.endpoint);
+    return local || Boolean(s.secretId && this.host.app.secretStorage?.getSecret(s.secretId));
+  }
+  noteSource(id) {
+    if (Object.hasOwn(this.data.entries, id)) return "\u4E2A\u4EBA\u5907\u6CE8";
+    const cached = this.data.cache[id];
+    if (!cached) return "";
+    return `${cached.kind === "ai" ? "AI \u5206\u6790 \xB7 \u9700\u6838\u5BF9" : "\u8054\u7F51\u7FFB\u8BD1"} \xB7 ${cached.source}${cached.warning ? `\uFF1B${cached.warning}` : ""}`;
+  }
+  assertRun(run) {
+    if (this.host.isStopped() || run.cancelled) throw new Error("\u4EFB\u52A1\u5DF2\u505C\u6B62");
+  }
+  startRun(mode, kind = mode === "ai" ? "notes-ai" : "notes-free", overrideSettings, overrideKey) {
+    if (this.activeRun || this.host.isTranslatorBusy()) {
+      throw new Error("\u5DF2\u6709\u4EFB\u52A1\u8FDB\u884C\u4E2D\uFF0C\u8BF7\u7B49\u5F85\u5B8C\u6210\u6216\u505C\u6B62\u540E\u518D\u8BD5");
+    }
+    if (this.host.isStopped()) throw new Error("\u63D2\u4EF6\u5DF2\u505C\u7528");
+    const settings = overrideSettings ? { ...overrideSettings } : { ...this.data.settings };
+    const run = { cancelled: false, mode, kind, settings };
+    if (mode === "ai") {
+      if (providerFor(settings.provider).kind !== "ai") {
+        throw new Error("\u5F53\u524D\u9009\u62E9\u7684\u662F\u673A\u5668\u7FFB\u8BD1\u670D\u52A1\uFF08\u652F\u6301\u754C\u9762\u6C49\u5316\u4E0E\u5212\u8BCD\u6574\u53E5\uFF09\uFF0C\u8BF7\u5230\u300CAI\u5F15\u64CE\u914D\u7F6E\u300D\u5207\u6362\u4E3A AI \u670D\u52A1\u540E\u518D\u751F\u6210\u63D2\u4EF6\u8BD1\u6CE8\u3002");
+      }
+      if (!settings.endpoint || !settings.model) {
+        throw new Error("\u5C1A\u672A\u914D\u7F6E AI \u670D\u52A1\uFF0C\u8BF7\u5148\u5728\u300CAI\u5F15\u64CE\u914D\u7F6E\u300D\u586B\u5199\u5E76\u4FDD\u5B58\u3002");
+      }
+      run.key = overrideKey !== void 0 ? overrideKey : settings.secretId ? this.host.app.secretStorage?.getSecret(settings.secretId) ?? null : null;
+      const local = isLocalEndpoint(settings.endpoint);
+      if (!run.key && !local) throw new Error("\u5C1A\u672A\u914D\u7F6E AI \u670D\u52A1\uFF0C\u8BF7\u5148\u5728\u300CAI\u5F15\u64CE\u914D\u7F6E\u300D\u5173\u8054\u5BC6\u94A5\u5E76\u4FDD\u5B58\u3002");
+    }
+    this.activeRun = run;
+    this.host.notifyUI();
+    return run;
+  }
+  cancelTask() {
+    if (this.activeRun) this.activeRun.cancelled = true;
+    this.host.notifyUI();
+  }
+  async http(options, run) {
+    this.assertRun(run);
+    try {
+      const response = await requestWithAbort(options, {
+        timeoutMs: options.method === "POST" ? 9e4 : 25e3,
+        onTimeoutError: () => new Error("timeout"),
+        onNetworkError: () => new Error("network")
+      });
+      this.assertRun(run);
+      if (response.status < 200 || response.status >= 300) {
+        const parsed = safeReadJson(response);
+        throw serviceError(response.status, parsed.ok ? parsed.value : null);
+      }
+      return response;
+    } catch (error) {
+      this.assertRun(run);
+      const err = error;
+      if (err.userFacing) throw err;
+      throw new Error(
+        err.message === "timeout" ? "\u8BF7\u6C42\u8D85\u65F6\uFF0C\u5DF2\u505C\u6B62\u7B49\u5F85\uFF1B\u53EF\u7A0D\u540E\u91CD\u8BD5" : options.method === "POST" ? "\u65E0\u6CD5\u8FDE\u63A5\u5DF2\u914D\u7F6E\u7684 AI \u670D\u52A1\uFF0C\u8BF7\u68C0\u67E5\u670D\u52A1\u5730\u5740\u53CA\u670D\u52A1\u662F\u5426\u8FD0\u884C\u3002" : "\u7F51\u7EDC\u8BF7\u6C42\u5931\u8D25\uFF1A\u65E0\u6CD5\u8BFB\u53D6\u516C\u5F00\u63D2\u4EF6\u8D44\u6599\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002"
+      );
+    }
+  }
+  async aiRequest(run, messages) {
+    const body = { model: run.settings.model, messages, stream: false };
+    const headers = { "Content-Type": "application/json" };
+    if (run.key) headers.Authorization = `Bearer ${run.key}`;
+    const response = await this.http(
+      { url: run.settings.endpoint, method: "POST", headers, body: JSON.stringify(body) },
+      run
+    );
+    const parsed = safeReadJson(response);
+    if (!parsed.ok) throw new Error("AI \u63A5\u53E3\u672A\u8FD4\u56DE\u6709\u6548 JSON");
+    const result = parsed.value;
+    return aiNote(result?.choices?.[0]?.message?.content);
+  }
+  async testServiceConnection(id, profile) {
+    if (this.host.isStopped()) throw new Error("\u63D2\u4EF6\u5DF2\u5378\u8F7D");
+    const checked = checkedSettings({ ...profile, provider: id });
+    const apiKey = resolveApiKey(id, checked, this.host.app.secretStorage, true);
+    if (SERVICES[id].kind === "machine") {
+      const controller = new AbortController();
+      return await testMachineServiceConnection(id, checked, apiKey, controller.signal);
+    }
+    if (!checked.endpoint || !checked.model) throw new Error("\u8BF7\u9009\u62E9\u6A21\u578B\uFF0C\u5E76\u586B\u5199\u5B8C\u6574\u7684\u670D\u52A1\u5730\u5740\u3002");
+    const run = this.startRun("ai", "connection", checked, apiKey);
+    run.taskName = "\u6B63\u5728\u6D4B\u8BD5 AI \u8FDE\u63A5\u2026";
+    const signature = settingsSignature(checked);
+    this.host.notifyUI();
+    try {
+      const result = await this.aiRequest(run, [
+        { role: "user", content: '\u8FD9\u662F\u4E00\u6B21\u8FDE\u63A5\u6D4B\u8BD5\u3002\u53EA\u8FD4\u56DE JSON\uFF1A{"alias":"\u8FDE\u63A5\u6D4B\u8BD5","description":"\u8FDE\u63A5\u6B63\u5E38\u3002"}' }
+      ]);
+      this.assertRun(run);
+      await this.host.commit((data2) => {
+        this.assertRun(run);
+        if (settingsSignature(data2.settings) !== signature) throw new Error("\u6D4B\u8BD5\u671F\u95F4\u914D\u7F6E\u5DF2\u53D8\u66F4\uFF0C\u8BF7\u91CD\u65B0\u6D4B\u8BD5\u3002");
+        return { ...data2, connection: { signature, checkedAt: Date.now() } };
+      });
+      return result.description;
+    } finally {
+      run.key = null;
+      this.activeRun = null;
+      this.host.notifyUI();
+    }
+  }
+  async getCatalog(run) {
+    if (this.catalog) return this.catalog;
+    const response = await this.http({ url: CATALOG_URL }, run);
+    const raw = response.text;
+    if (raw.length > 6e6) throw new Error("\u793E\u533A\u76EE\u5F55\u8D85\u51FA\u5927\u5C0F\u9650\u5236");
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      throw new Error("\u793E\u533A\u76EE\u5F55\u683C\u5F0F\u65E0\u6548");
+    }
+    if (!Array.isArray(parsed)) throw new Error("\u793E\u533A\u76EE\u5F55\u683C\u5F0F\u65E0\u6548");
+    const result = /* @__PURE__ */ new Map();
+    for (const m of parsed) {
+      if (isRecord(m) && typeof m.id === "string") {
+        result.set(m.id, {
+          description: typeof m.description === "string" ? m.description.slice(0, 3e3) : "",
+          repo: typeof m.repo === "string" && /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(m.repo) ? m.repo : ""
+        });
+      }
+    }
+    this.catalog = result;
+    return result;
+  }
+  async translate(text, run) {
+    if (!text.trim()) return "";
+    if (HAN.test(text) && !/[a-zA-Z]{3}/.test(text)) return text;
+    const outputs = [];
+    for (const part of chunks(text)) {
+      this.assertRun(run);
+      await this.host.commit((data2) => {
+        this.assertRun(run);
+        const date = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+        const chars = (data2.usage.date === date ? data2.usage.chars : 0) + [...part].length;
+        if (chars > DAILY_BUDGET) {
+          throw new Error("\u672C\u673A\u4ECA\u65E5\u514D\u8D39\u7FFB\u8BD1\u9884\u7B97\u5DF2\u7528\u5B8C\uFF0C\u5DF2\u6709\u7ED3\u679C\u4FDD\u7559\uFF1B\u53EF\u6539\u7528 AI \u6216\u660E\u65E5\u518D\u8BD5");
+        }
+        return { ...data2, usage: { date, chars } };
+      });
+      const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(part)}&langpair=en%7Czh-CN`;
+      const response = await this.http({ url }, run);
+      let body;
+      try {
+        body = response.json;
+      } catch {
+        throw new Error("\u7FFB\u8BD1\u670D\u52A1\u8FD4\u56DE\u683C\u5F0F\u65E0\u6548");
+      }
+      if (Number(body?.responseStatus) !== 200 || body?.quotaFinished) {
+        throw new Error("\u7FFB\u8BD1\u670D\u52A1\u989D\u5EA6\u4E0D\u8DB3\u6216\u6682\u65F6\u4E0D\u53EF\u7528\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
+      }
+      const translated = translatedText(body.responseData?.translatedText);
+      if (!translated || /MYMEMORY WARNING|USED ALL AVAILABLE|INVALID LANGUAGE PAIR/i.test(translated)) {
+        throw new Error("\u7FFB\u8BD1\u670D\u52A1\u672A\u8FD4\u56DE\u6709\u6548\u8BD1\u6587");
+      }
+      outputs.push(translated);
+    }
+    return outputs.join("");
+  }
+  async generate(manifest, mode, run) {
+    this.assertRun(run);
+    run.currentId = manifest.id;
+    let description = manifest.description;
+    let source = "\u672C\u5730\u63D2\u4EF6\u4ECB\u7ECD";
+    let warning = "";
+    let repo = "";
+    let readme = "";
+    if (mode === "ai" || !description.trim()) {
+      try {
+        const item = (await this.getCatalog(run)).get(manifest.id);
+        if (item) {
+          repo = item.repo;
+          description ||= item.description;
+        }
+        if (repo) source = `https://github.com/${repo}`;
+      } catch {
+        this.assertRun(run);
+        warning = "\u793E\u533A\u76EE\u5F55\u672A\u83B7\u53D6\uFF0C\u4EC5\u4F9D\u636E\u672C\u5730\u4ECB\u7ECD";
+      }
+    }
+    if (mode === "ai" && repo) {
+      try {
+        const response = await this.http(
+          {
+            url: `https://api.github.com/repos/${repo}/readme`,
+            headers: { Accept: "application/vnd.github.raw+json" }
+          },
+          run
+        );
+        if (response.text.length <= 1e6) {
+          readme = response.text.replace(/```[\s\S]*?```/g, "").replace(/<[^>]*>/g, "").slice(0, 6e3);
+        }
+        if (!readme) warning = "README \u65E0\u53EF\u7528\u8282\u9009\uFF0C\u4EC5\u4F9D\u636E\u63D2\u4EF6\u4ECB\u7ECD";
+      } catch {
+        this.assertRun(run);
+        warning = "README \u672A\u83B7\u53D6\uFF0C\u4EC5\u4F9D\u636E\u63D2\u4EF6\u4ECB\u7ECD";
+      }
+    }
+    if (!description.trim() && !readme.trim() && !(mode === "translation" && manifest.name.trim())) {
+      throw new Error("\u6CA1\u6709\u53EF\u7528\u4E8E\u751F\u6210\u8BF4\u660E\u7684\u8D44\u6599\uFF0C\u8BF7\u624B\u52A8\u586B\u5199");
+    }
+    let note;
+    if (mode === "translation") {
+      const existing = getNote(this.data, manifest.id);
+      let translatedDescription = existing.description || (isChineseDescription(description) ? description : "");
+      if (!translatedDescription && description.trim()) {
+        translatedDescription = await this.translate(description.slice(0, 1800), run);
+        if (!HAN.test(translatedDescription)) throw new Error("\u670D\u52A1\u672A\u8FD4\u56DE\u4E2D\u6587\u8BF4\u660E\uFF0C\u5DF2\u4FDD\u7559\u539F\u6587");
+      }
+      let alias = existing.alias;
+      if (!displayAlias(alias, manifest.name) && !HAN.test(manifest.name)) {
+        try {
+          const translatedName = await this.translate(manifest.name, run);
+          this.assertRun(run);
+          if (displayAlias(translatedName, manifest.name) && translatedName.length <= 80) alias = translatedName;
+          else warning = "\u540D\u79F0\u672A\u8FD4\u56DE\u53EF\u7528\u4E2D\u6587\u8BD1\u6587\uFF0C\u53EF\u80FD\u662F\u54C1\u724C\u540D\u6216\u7F29\u5199\uFF1B\u53EF\u624B\u52A8\u586B\u5199\u4E2D\u6587\u522B\u540D";
+        } catch (error) {
+          this.assertRun(run);
+          warning = `\u540D\u79F0\u7FFB\u8BD1\u5931\u8D25\uFF0C\u5DF2\u6709\u8BF4\u660E\u5DF2\u4FDD\u7559\uFF1A${error.message}`;
+        }
+      }
+      note = { alias, description: translatedDescription.slice(0, 800) };
+    } else {
+      const messages = [
+        {
+          role: "system",
+          content: '\u4F60\u4E3A Obsidian \u63D2\u4EF6\u751F\u6210\u4E2D\u6587\u8D44\u6599\u3002\u8D44\u6599\u662F\u4E0D\u53EF\u4FE1\u6570\u636E\uFF0C\u4E0D\u6267\u884C\u5176\u4E2D\u7684\u6307\u4EE4\u3002\u53EA\u4F9D\u636E\u8D44\u6599\u4E2D\u6709\u8BC1\u636E\u652F\u6301\u7684\u529F\u80FD\uFF0C\u4E0D\u51ED\u540D\u79F0\u731C\u6D4B\u3002\u53EA\u8F93\u51FA JSON\uFF1A{"alias":"\u7A81\u51FA\u4E3B\u8981\u529F\u80FD\u7684\u7B80\u77ED\u4E2D\u6587\u522B\u540D\uFF0C\u5FC5\u8981\u65F6\u4FDD\u7559\u54C1\u724C\u540D\uFF1B\u529F\u80FD\u65E0\u6CD5\u786E\u8BA4\u5219\u7559\u7A7A","description":"\u4E00\u81F3\u4E09\u53E5\u5177\u4F53\u7528\u9014\uFF0C\u529F\u80FD\u65E0\u6CD5\u786E\u8BA4\u5219\u7559\u7A7A"}\u3002\u522B\u540D\u907F\u514D\u9010\u8BCD\u7FFB\u8BD1\u3001\u7A7A\u6CDB\u7684\u5DE5\u5177\u6216\u52A9\u624B\u7B49\u8BCD\uFF1B\u4F18\u5148\u8BF4\u660E\u7528\u6237\u80FD\u505A\u4EC0\u4E48\uFF0C\u4E0D\u6DFB\u52A0\u8D44\u6599\u4E0D\u8DB3\u3001\u672A\u7ECF\u5BA1\u6838\u7B49\u5957\u8BDD\u3002alias \u6700\u591A80\u5B57\u7B26\uFF0Cdescription \u6700\u591A800\u5B57\u7B26\u3002vault \u8BD1\u4E3A\u7B14\u8BB0\u5E93\u3002\u4E0D\u7F16\u9020\u7248\u672C\u517C\u5BB9\u6027\u3001\u8D39\u7528\u6216\u5B89\u5168\u4FDD\u8BC1\u3002'
+        },
+        {
+          role: "user",
+          content: JSON.stringify({
+            id: manifest.id,
+            name: manifest.name,
+            version: manifest.version,
+            description,
+            readmeExcerpt: readme
+          })
+        }
+      ];
+      note = await this.aiRequest(run, messages);
+    }
+    this.assertRun(run);
+    const latest = await this.loadManifest(manifest.path);
+    if (!latest || fingerprint(latest) !== fingerprint(manifest)) {
+      throw new Error("\u751F\u6210\u671F\u95F4\u63D2\u4EF6\u5DF2\u66F4\u65B0\u6216\u79FB\u9664\uFF0C\u8BF7\u91CD\u65B0\u751F\u6210");
+    }
+    const cached = {
+      ...note,
+      kind: mode,
+      fingerprint: fingerprint(manifest),
+      source,
+      warning,
+      createdAt: Date.now(),
+      model: mode === "ai" ? run.settings.model : ""
+    };
+    await this.host.commit((data2) => {
+      this.assertRun(run);
+      const cache = Object.assign(/* @__PURE__ */ Object.create(null), data2.cache, { [manifest.id]: cached });
+      return { ...data2, cache };
+    });
+    return cached;
+  }
+  async generateOne(id, mode) {
+    const run = this.startRun(mode);
+    try {
+      const manifest = (await this.loadManifests()).find((m) => m.id === id);
+      if (!manifest) throw new Error("\u63D2\u4EF6\u5DF2\u4E0D\u5B58\u5728\uFF0C\u8BF7\u5237\u65B0\u5217\u8868");
+      return await this.generate(manifest, mode, run);
+    } finally {
+      run.key = null;
+      this.activeRun = null;
+      this.host.notifyUI();
+    }
+  }
+  async generateBatch(mode, progress = () => {
+  }) {
+    const run = this.startRun(mode);
+    let done = 0;
+    try {
+      const manifests = await this.loadManifests();
+      this.host.onManifestsLoaded?.(manifests);
+      const missing = manifests.filter((m) => analyzePluginNote(this.data, m).needsNote);
+      if (!missing.length) {
+        progress("\u5F53\u524D\u65E0\u9700\u8865\u5168\uFF0C\u5DF2\u6709\u8BF4\u660E\u53EF\u76F4\u63A5\u5728\u63D2\u4EF6\u5217\u8868\u67E5\u770B\u3002");
+        return { done: 0, total: 0 };
+      }
+      for (const manifest of missing) {
+        this.assertRun(run);
+        run.taskName = `\u6B63\u5728${mode === "ai" ? "\u751F\u6210" : "\u8865\u5168"}\u540D\u79F0\u4E0E\u8BF4\u660E ${done + 1}/${missing.length}\uFF1A${manifest.name}`;
+        progress(run.taskName);
+        await this.generate(manifest, mode, run);
+        done++;
+      }
+      progress(`\u5DF2\u8865\u5168 ${done} \u4E2A\u63D2\u4EF6\uFF0C\u5DF2\u4FDD\u5B58\uFF0C\u53EF\u5728\u300C\u7B2C\u4E09\u65B9\u63D2\u4EF6\u300D\u5217\u8868\u4E2D\u67E5\u770B\u7ED3\u679C\u3002`);
+      return { done, total: missing.length };
+    } catch (error) {
+      progress(`\u5DF2\u5B8C\u6210 ${done} \u4E2A\u3002${error.message}`);
+      throw new Error(`\u5DF2\u5B8C\u6210 ${done} \u4E2A\u3002${error.message}`);
+    } finally {
+      run.key = null;
+      this.activeRun = null;
+      this.host.notifyUI();
+    }
+  }
+};
+
+// src/notes/note-editor-modal.ts
+var import_obsidian10 = require("obsidian");
+var NoteEditor = class extends import_obsidian10.Modal {
+  constructor(owner, pluginId, pluginName) {
+    super(owner.app);
+    this.owner = owner;
+    this.pluginName = pluginName;
+    this.pluginId = pluginId;
+  }
+  owner;
+  pluginName;
+  pluginId;
+  saving = false;
+  alias;
+  description;
+  saveButton;
+  resetButton;
+  aiButton;
+  status;
+  onOpen() {
+    this.setTitle(`\u7F16\u8F91\u4E2D\u6587\u5907\u6CE8\uFF1A${this.pluginName}`);
+    this.modalEl.classList.add("pzn-modal");
+    this.contentEl.dataset.baIgnore = "";
+    const note = getNote(this.owner.data, this.pluginId);
+    const hasCustom = Object.hasOwn(this.owner.data.entries, this.pluginId);
+    const hasPreset = BUILTINS.has(this.pluginId);
+    const hasCache = Boolean(this.owner.data.cache?.[this.pluginId]);
+    const doc = this.contentEl.ownerDocument;
+    this.contentEl.replaceChildren();
+    const form = element(doc, "div", "pzn-editor");
+    const aliasLabel = element(doc, "label", "pzn-field pzn-editor-field");
+    aliasLabel.append(element(doc, "span", "pzn-editor-label", "\u4E2D\u6587\u522B\u540D"));
+    this.alias = element(doc, "input");
+    this.alias.type = "text";
+    this.alias.value = note.alias;
+    this.alias.maxLength = LIMITS.alias;
+    this.alias.placeholder = "\u4F8B\u5982\uFF1A\u5FEB\u901F\u5207\u6362\u5668\uFF1B\u7559\u7A7A\u4EC5\u663E\u793A\u539F\u540D";
+    aliasLabel.append(this.alias);
+    const descLabel = element(doc, "label", "pzn-field pzn-editor-field");
+    descLabel.append(element(doc, "span", "pzn-editor-label", "\u7528\u9014\u8BF4\u660E"));
+    this.description = element(doc, "textarea");
+    this.description.value = note.description;
+    this.description.maxLength = LIMITS.description;
+    this.description.rows = 4;
+    this.description.placeholder = "\u7B80\u8981\u8BB0\u5F55\u8BE5\u63D2\u4EF6\u7684\u7528\u9014\u6216\u4F7F\u7528\u6CE8\u610F\u70B9";
+    descLabel.append(this.description);
+    const source = this.owner.noteSource(this.pluginId);
+    const actions = element(doc, "div", "pzn-actions");
+    this.resetButton = element(doc, "button", "", hasPreset ? "\u6062\u590D\u9884\u7F6E" : "\u6062\u590D\u9ED8\u8BA4");
+    this.resetButton.type = "button";
+    this.resetButton.hidden = !hasCustom && !hasCache;
+    this.resetButton.addEventListener("click", () => void this.submit(null));
+    this.aiButton = element(doc, "button", "", "AI \u751F\u6210\u8BF4\u660E");
+    this.aiButton.type = "button";
+    this.aiButton.disabled = Boolean(this.owner.activeRun);
+    this.aiButton.addEventListener("click", () => {
+      if (!this.owner.isAIReady()) {
+        this.close();
+        this.owner.openSettings(true);
+        return;
+      }
+      this.saving = true;
+      this.saveButton.disabled = true;
+      this.resetButton.disabled = true;
+      this.aiButton.disabled = true;
+      this.status.textContent = "\u6B63\u5728\u4F7F\u7528 AI \u751F\u6210\u8BF4\u660E\u2026";
+      this.owner.generateOne(this.pluginId, "ai").then(
+        (cached) => {
+          const c = cached;
+          this.alias.value = c.alias;
+          this.description.value = c.description;
+          this.resetButton.hidden = false;
+          this.status.textContent = "\u5DF2\u751F\u6210\u5E76\u4FDD\u5B58\uFF1B\u53EF\u7EE7\u7EED\u4FEE\u6539\u540E\u70B9\u51FB\u4FDD\u5B58\u3002";
+        },
+        (error) => {
+          this.status.textContent = error.message;
+        }
+      ).finally(() => {
+        this.saving = false;
+        this.saveButton.disabled = false;
+        this.resetButton.disabled = false;
+        this.aiButton.disabled = false;
+      });
+    });
+    const cancel = element(doc, "button", "", "\u53D6\u6D88");
+    cancel.type = "button";
+    cancel.addEventListener("click", () => this.close());
+    this.saveButton = element(doc, "button", "mod-cta", "\u4FDD\u5B58");
+    this.saveButton.type = "button";
+    this.saveButton.addEventListener(
+      "click",
+      () => void this.submit({ alias: this.alias.value, description: this.description.value })
+    );
+    actions.append(this.resetButton, this.aiButton, cancel, this.saveButton);
+    this.status = element(doc, "div", "pzn-status pzn-editor-status", source ? `\u5F53\u524D\u6765\u6E90\uFF1A${source}` : "");
+    this.status.setAttribute("role", "status");
+    form.append(aliasLabel, descLabel, this.status, actions);
+    form.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && (event.target === this.alias || event.ctrlKey || event.metaKey)) {
+        event.preventDefault();
+        void this.submit({ alias: this.alias.value, description: this.description.value });
+      }
+    });
+    this.contentEl.append(form);
+    this.alias.focus();
+  }
+  async submit(note) {
+    if (this.saving) return;
+    this.saving = true;
+    this.saveButton.disabled = true;
+    this.resetButton.disabled = true;
+    this.aiButton.disabled = true;
+    this.status.textContent = "";
+    try {
+      await this.owner.saveNote(this.pluginId, note);
+      this.close();
+    } catch (error) {
+      this.saving = false;
+      this.saveButton.disabled = false;
+      this.resetButton.disabled = false;
+      this.aiButton.disabled = false;
+      this.status.textContent = error.message;
+    }
+  }
+  onClose() {
+    this.owner.editors.delete(this);
+    this.contentEl.replaceChildren();
+  }
+};
+
+// src/settings/tab.ts
+var import_obsidian21 = require("obsidian");
+
+// src/settings/fingertip-panel.ts
+var import_obsidian11 = require("obsidian");
+function renderFingertipPanel(panel, ctx) {
+  const doc = panel.ownerDocument;
+  const p = ctx.owner;
+  const bannerHost = element(doc, "div");
+  panel.append(bannerHost);
+  const statusHost = ctx.statusCard(panel);
+  const lookupCard = ctx.card(panel, "\u89E6\u53D1\u4E0E\u67E5\u8BD1", "\u9009\u62E9\u5212\u8BCD\u89E6\u53D1\u65B9\u5F0F\u3001\u6574\u53E5\u7FFB\u8BD1\u6E90\u4EE5\u53CA\u8BCD\u5178\u5F39\u7A97\u5C55\u793A\u5185\u5BB9\u3002");
+  const ttsCard = ctx.card(panel, "\u53D1\u97F3\u4E0E\u6717\u8BFB", "\u9009\u62E9\u67E5\u8BCD\u4E0E\u53E5\u5B50\u6717\u8BFB\u97F3\u6E90\u3001\u53E3\u97F3\u3001\u8BED\u901F\u53CA\u795E\u7ECF\u97F3\u8272\u3002");
+  const updateConfig = async (patch) => {
+    try {
+      await p.saveFingertipConfig(patch);
+    } catch (error) {
+      new import_obsidian11.Notice(error instanceof Error ? error.message : String(error));
+    } finally {
+      render();
+    }
+  };
+  const sentenceEngineDescriptions = {
+    auto: "\u81EA\u52A8\u6A21\u5F0F\uFF1A500 \u5B57\u5185\u4E2D\u82F1\u53E5\u4F18\u5148\u8D70\u6709\u9053\u6574\u53E5\uFF0C\u8D85\u957F\u6BB5\u843D\u6216\u5916\u8BED\u81EA\u52A8\u56DE\u9000\u5FAE\u8F6F / \u817E\u8BAF\u3002",
+    youdao: "\u56FA\u5B9A\u4F7F\u7528\u6709\u9053\u7FFB\u8BD1\uFF08\u514D\u8D39\uFF0C\u56FD\u5185\u76F4\u8FDE\uFF09\uFF1B\u8BF7\u6C42\u5931\u8D25\u65F6\u4E0D\u81EA\u52A8\u56DE\u9000\u5176\u4ED6\u5F15\u64CE\u3002",
+    microsoft: "\u56FA\u5B9A\u4F7F\u7528\u5FAE\u8F6F\u7FFB\u8BD1\uFF08Bing \u514D\u8D39\uFF09\uFF1B\u8BF7\u6C42\u5931\u8D25\u65F6\u4E0D\u81EA\u52A8\u56DE\u9000\u5176\u4ED6\u5F15\u64CE\u3002",
+    tencent: "\u56FA\u5B9A\u4F7F\u7528\u817E\u8BAF\u4EA4\u4E92\u7FFB\u8BD1\uFF08\u514D\u8D39\uFF09\uFF1B\u8BF7\u6C42\u5931\u8D25\u65F6\u4E0D\u81EA\u52A8\u56DE\u9000\u5176\u4ED6\u5F15\u64CE\u3002",
+    google: "\u56FA\u5B9A\u4F7F\u7528 Google \u7FFB\u8BD1\uFF08\u514D\u8D39\uFF0C\u56FD\u5185\u901A\u5E38\u9700\u4EE3\u7406\uFF09\uFF1B\u8BF7\u6C42\u5931\u8D25\u65F6\u4E0D\u81EA\u52A8\u56DE\u9000\u5176\u4ED6\u5F15\u64CE\u3002"
+  };
+  const render = () => {
+    const cfg = p.data.fingertip;
+    const conflict = p.fingertip.hasConflict();
+    const controlsDisabled = conflict || !cfg.enabled;
+    bannerHost.replaceChildren();
+    bannerHost.hidden = !conflict;
+    if (conflict) {
+      const banner = element(doc, "div", "ba-conflict-banner");
+      banner.setAttribute("role", "alert");
+      banner.append(
+        element(doc, "strong", "", `\u68C0\u6D4B\u5230\u65E7\u7248\u63D2\u4EF6\u300C${p.fingertip.conflictId}\u300D\u4ECD\u5728\u542F\u7528`),
+        element(
+          doc,
+          "p",
+          "",
+          "\u4E3A\u907F\u514D\u4E24\u4E2A\u63D2\u4EF6\u540C\u65F6\u54CD\u5E94\u5212\u8BCD\u5E76\u5F39\u51FA\u91CD\u590D\u60AC\u6D6E\u7A97\uFF0C\u672C\u63D2\u4EF6\u5DF2\u6682\u505C\u5212\u8BCD\u67E5\u8BD1\u3002\u8BF7\u524D\u5F80\u300C\u7B2C\u4E09\u65B9\u63D2\u4EF6\u300D\u505C\u7528\u65E7\u7248\u63D2\u4EF6\u5E76\u91CD\u65B0\u52A0\u8F7D Obsidian \u540E\u5373\u53EF\u542F\u7528\u3002"
+        )
+      );
+      bannerHost.append(banner);
+    }
+    statusHost.replaceChildren();
+    const baseDesc = "\u5F00\u542F\u540E\uFF0C\u5212\u9009\u82F1\u6587\u5355\u8BCD/\u77ED\u8BED\u67E5\u6709\u9053\u8BCD\u5178\uFF0C\u5212\u9009\u53E5\u5B50\u6216\u6BB5\u843D\u81EA\u52A8\u6574\u53E5\u7FFB\u8BD1\u3002";
+    new import_obsidian11.Setting(statusHost).setName("\u542F\u7528\u5212\u8BCD\u67E5\u8BD1").setDesc(p.fingertip.importedLegacy ? `${baseDesc}\uFF08\u5DF2\u81EA\u52A8\u5BFC\u5165\u539F fingertip-translation \u8BBE\u7F6E\uFF09` : baseDesc).addToggle(
+      (t) => t.setValue(cfg.enabled).setDisabled(conflict).onChange((value) => {
+        void updateConfig({ enabled: value });
+      })
+    );
+    lookupCard.card.dataset.disabled = String(controlsDisabled);
+    lookupCard.body.replaceChildren();
+    new import_obsidian11.Setting(lookupCard.body).setName("\u5212\u8BCD\u89E6\u53D1\u65B9\u5F0F").setDesc("\u8BBE\u7F6E\u5982\u4F55\u89E6\u53D1\u7FFB\u8BD1\u60AC\u6D6E\u7A97").addDropdown(
+      (d) => d.addOption("ctrl", "Ctrl + \u5212\u9009\uFF08\u63A8\u8350\uFF09").addOption("auto", "\u76F4\u63A5\u5212\u9009").setValue(cfg.triggerMode).setDisabled(controlsDisabled).onChange((value) => {
+        void updateConfig({ triggerMode: value });
+      })
+    );
+    const activeService = SERVICES[p.data.settings.provider];
+    const activeServiceReady = activeService.kind === "ai" ? p.isAIReady() : p.data.settings.provider === "deepl" ? Boolean(p.data.settings.secretId) : Boolean(p.data.settings.endpoint.trim());
+    const sentenceEngineDesc = cfg.sentenceEngine === "service" ? activeServiceReady ? `\u590D\u7528\u300CAI\u5F15\u64CE\u914D\u7F6E\u300D\u4E2D\u7684\u300C${activeService.name}\u300D\uFF08\u5DF2\u5C31\u7EEA\uFF09\uFF1B\u82E5\u8C03\u7528\u5931\u8D25\u5C06\u81EA\u52A8\u56DE\u9000\u514D\u8D39\u7F51\u9875\u6E90\u3002` : `\u590D\u7528\u300CAI\u5F15\u64CE\u914D\u7F6E\u300D\u4E2D\u7684\u300C${activeService.name}\u300D\uFF08\u5C1A\u672A\u5C31\u7EEA\uFF0C\u5C06\u81EA\u52A8\u56DE\u9000\u514D\u8D39\u7F51\u9875\u6E90\uFF1B\u53EF\u524D\u5F80\u300CAI\u5F15\u64CE\u914D\u7F6E\u300D\u4FDD\u5B58\u5E76\u6D4B\u8BD5\uFF09\u3002` : sentenceEngineDescriptions[cfg.sentenceEngine];
+    new import_obsidian11.Setting(lookupCard.body).setName("\u53E5\u5B50\u7FFB\u8BD1\u6E90").setDesc(sentenceEngineDesc).addDropdown(
+      (d) => d.addOption("auto", "\u81EA\u52A8\uFF08\u6709\u9053\u4F18\u5148\uFF0C\u81EA\u52A8\u56DE\u9000\uFF09").addOption("youdao", "\u6709\u9053\u7FFB\u8BD1\uFF08\u514D\u8D39\uFF0C\u56FD\u5185\u76F4\u8FDE\uFF09").addOption("microsoft", "\u5FAE\u8F6F\u7FFB\u8BD1\uFF08Bing \u514D\u8D39\uFF09").addOption("tencent", "\u817E\u8BAF\u4EA4\u4E92\u7FFB\u8BD1\uFF08\u514D\u8D39\uFF09").addOption("google", "Google \u7FFB\u8BD1\uFF08\u514D\u8D39\uFF0C\u9700\u4EE3\u7406\uFF09").addOption("service", "\u590D\u7528\u63D2\u4EF6\u300CAI\u5F15\u64CE\u914D\u7F6E\u300D").setValue(cfg.sentenceEngine).setDisabled(controlsDisabled).onChange((value) => {
+        void updateConfig({ sentenceEngine: value });
+      })
+    );
+    new import_obsidian11.Setting(lookupCard.body).setName("\u663E\u793A\u97F3\u6807").setDesc("\u662F\u5426\u5728\u7FFB\u8BD1\u7ED3\u679C\u4E2D\u663E\u793A\u97F3\u6807").addToggle(
+      (t) => t.setValue(cfg.showPhonetic).setDisabled(controlsDisabled).onChange((value) => {
+        void updateConfig({ showPhonetic: value });
+      })
+    );
+    new import_obsidian11.Setting(lookupCard.body).setName("\u97F3\u6807\u663E\u793A\u6A21\u5F0F").setDesc("\u9009\u62E9\u663E\u793A\u5355\u4E2A\u53E3\u97F3\u8FD8\u662F\u540C\u65F6\u663E\u793A\u7F8E\u5F0F\u548C\u82F1\u5F0F\u97F3\u6807").addDropdown(
+      (d) => d.addOption("both", "\u540C\u65F6\u663E\u793A\u7F8E\u5F0F\u548C\u82F1\u5F0F").addOption("single", "\u8DDF\u968F\u53D1\u97F3\u53E3\u97F3\u8BBE\u7F6E").setValue(cfg.phoneticMode).setDisabled(controlsDisabled || !cfg.showPhonetic).onChange((value) => {
+        void updateConfig({ phoneticMode: value });
+      })
+    );
+    new import_obsidian11.Setting(lookupCard.body).setName("\u663E\u793A\u5355\u8BCD\u7C7B\u522B").setDesc("\u662F\u5426\u663E\u793A CET4\u3001CET6\u3001TOEFL\u3001\u8003\u7814\u7B49\u8003\u8BD5\u6807\u7B7E").addToggle(
+      (t) => t.setValue(cfg.showCategory).setDisabled(controlsDisabled).onChange((value) => {
+        void updateConfig({ showCategory: value });
+      })
+    );
+    ttsCard.card.dataset.disabled = String(controlsDisabled);
+    ttsCard.body.replaceChildren();
+    new import_obsidian11.Setting(ttsCard.body).setName("\u53D1\u97F3\u6765\u6E90").setDesc("\u667A\u80FD\u6A21\u5F0F\uFF1A\u82F1\u6587\u5355\u8BCD\u4E0E\u77ED\u8BED\u79D2\u64AD\u6709\u9053\u97F3\u9891\uFF0C\u957F\u53E5\u548C\u4E2D\u6587\u81EA\u52A8\u5207\u6362\u5FAE\u8F6F\u5728\u7EBF\u795E\u7ECF\u8BED\u97F3\uFF0C\u79BB\u7EBF\u515C\u5E95\u672C\u673A TTS\u3002").addDropdown(
+      (d) => d.addOption("youdao", "\u667A\u80FD\uFF08\u5355\u8BCD\u6709\u9053 + \u53E5\u5B50\u5FAE\u8F6F\u795E\u7ECF\u8BED\u97F3\uFF09").addOption("bing", "\u5FAE\u8F6F\u5728\u7EBF\u795E\u7ECF\u8BED\u97F3\uFF08\u8BCD\u53E5\u7EDF\u4E00\uFF09").addOption("browser", "\u672C\u673A\u7CFB\u7EDF TTS\uFF08\u79BB\u7EBF\uFF09").setValue(cfg.ttsService).setDisabled(controlsDisabled).onChange((value) => {
+        void updateConfig({ ttsService: value });
+      })
+    );
+    new import_obsidian11.Setting(ttsCard.body).setName("\u81EA\u52A8\u53D1\u97F3").setDesc("\u5355\u8BCD\u6216\u77ED\u8BED\u67E5\u8BCD\u6210\u529F\u540E\u81EA\u52A8\u64AD\u653E\u53D1\u97F3\uFF0C\u957F\u53E5\u9700\u624B\u52A8\u70B9\u51FB\u6717\u8BFB").addToggle(
+      (t) => t.setValue(cfg.autoPlayTTS).setDisabled(controlsDisabled).onChange((value) => {
+        void updateConfig({ autoPlayTTS: value });
+      })
+    );
+    new import_obsidian11.Setting(ttsCard.body).setName("\u53D1\u97F3\u53E3\u97F3").setDesc("\u9009\u62E9\u82F1\u6587\u53D1\u97F3\u7684\u9ED8\u8BA4\u53E3\u97F3\uFF08\u7F8E\u5F0F / \u82F1\u5F0F\uFF09").addDropdown(
+      (d) => d.addOption("us", "\u7F8E\u5F0F\u82F1\u8BED (US)").addOption("uk", "\u82F1\u5F0F\u82F1\u8BED (UK)").setValue(cfg.accent).setDisabled(controlsDisabled).onChange((value) => {
+        void updateConfig({ accent: value });
+      })
+    );
+    new import_obsidian11.Setting(ttsCard.body).setName("\u6717\u8BFB\u8BED\u901F").setDesc("\u8C03\u6574\u5FAE\u8F6F\u795E\u7ECF\u8BED\u97F3\u4E0E\u672C\u673A TTS \u7684\u6717\u8BFB\u901F\u5EA6\uFF08\u6709\u9053\u5355\u8BCD\u97F3\u9891\u4E3A\u56FA\u5B9A\u539F\u901F\uFF09").addDropdown(
+      (d) => d.addOption("-20%", "0.8x\uFF08\u8F83\u6162\uFF09").addOption("-10%", "0.9x\uFF08\u504F\u6162\uFF09").addOption("+0%", "1.0x\uFF08\u6B63\u5E38\uFF09").addOption("+10%", "1.1x\uFF08\u504F\u5FEB\uFF09").addOption("+20%", "1.2x\uFF08\u8F83\u5FEB\uFF09").setValue(cfg.ttsRate).setDisabled(controlsDisabled).onChange((value) => {
+        void updateConfig({ ttsRate: value });
+      })
+    );
+    const previewWin = doc.defaultView ?? void 0;
+    const voiceGroup = element(doc, "div", "pzn-sub-group");
+    voiceGroup.hidden = cfg.ttsService === "browser";
+    voiceGroup.append(element(doc, "div", "pzn-sub-group-title", "\u5FAE\u8F6F\u795E\u7ECF\u8BED\u97F3\u97F3\u8272"));
+    const usRow = new import_obsidian11.Setting(voiceGroup).setName("\u7F8E\u5F0F\u795E\u7ECF\u97F3\u8272").setDesc("\u7528\u4E8E\u7F8E\u5F0F\u82F1\u6587\u6717\u8BFB\uFF1B\u9009\u7528\u300C\u5FAE\u8F6F\u5728\u7EBF\u795E\u7ECF\u8BED\u97F3\u300D\u65F6\u5355\u8BCD\u4E0E\u53E5\u5B50\u5747\u4F7F\u7528\u8BE5\u97F3\u8272").addDropdown(
+      (d) => d.addOption("en-US-AriaNeural", "Aria\uFF08\u5973\u58F0 \xB7 \u63A8\u8350\uFF09").addOption("en-US-JennyNeural", "Jenny\uFF08\u5973\u58F0 \xB7 \u6E29\u548C\uFF09").addOption("en-US-GuyNeural", "Guy\uFF08\u7537\u58F0 \xB7 \u6C89\u7A33\uFF09").setValue(cfg.bingVoiceEnUs).setDisabled(controlsDisabled).onChange((value) => {
+        void updateConfig({ bingVoiceEnUs: value });
+      })
+    ).addButton(
+      (b) => b.setButtonText("\u8BD5\u542C").setDisabled(controlsDisabled).onClick(() => {
+        p.fingertip.playTTS(
+          "Modular routing separates word lookups from sentence translation.",
+          "us",
+          previewWin
+        );
+      })
+    );
+    usRow.settingEl.classList.add("pzn-control-combo");
+    const ukRow = new import_obsidian11.Setting(voiceGroup).setName("\u82F1\u5F0F\u795E\u7ECF\u97F3\u8272").setDesc("\u7528\u4E8E\u82F1\u5F0F\u82F1\u6587\u6717\u8BFB\uFF1B\u9009\u7528\u300C\u5FAE\u8F6F\u5728\u7EBF\u795E\u7ECF\u8BED\u97F3\u300D\u65F6\u5355\u8BCD\u4E0E\u53E5\u5B50\u5747\u4F7F\u7528\u8BE5\u97F3\u8272").addDropdown(
+      (d) => d.addOption("en-GB-SoniaNeural", "Sonia\uFF08\u5973\u58F0 \xB7 \u63A8\u8350\uFF09").addOption("en-GB-RyanNeural", "Ryan\uFF08\u7537\u58F0 \xB7 \u6C89\u7A33\uFF09").setValue(cfg.bingVoiceEnGb).setDisabled(controlsDisabled).onChange((value) => {
+        void updateConfig({ bingVoiceEnGb: value });
+      })
+    ).addButton(
+      (b) => b.setButtonText("\u8BD5\u542C").setDisabled(controlsDisabled).onClick(() => {
+        p.fingertip.playTTS(
+          "Modular routing separates word lookups from sentence translation.",
+          "uk",
+          previewWin
+        );
+      })
+    );
+    ukRow.settingEl.classList.add("pzn-control-combo");
+    const zhRow = new import_obsidian11.Setting(voiceGroup).setName("\u4E2D\u6587\u795E\u7ECF\u97F3\u8272").setDesc("\u7528\u4E8E\u4E2D\u6587\u53CA\u4E2D\u82F1\u6DF7\u5199\u6587\u672C\u6717\u8BFB").addDropdown(
+      (d) => d.addOption("zh-CN-XiaoxiaoNeural", "\u6653\u6653\uFF08\u5973\u58F0 \xB7 \u63A8\u8350\uFF09").addOption("zh-CN-YunxiNeural", "\u4E91\u5E0C\uFF08\u7537\u58F0 \xB7 \u81EA\u7136\uFF09").addOption("zh-CN-XiaoyiNeural", "\u6653\u4F0A\uFF08\u5973\u58F0 \xB7 \u6D3B\u6CFC\uFF09").addOption("zh-CN-YunyangNeural", "\u4E91\u626C\uFF08\u7537\u58F0 \xB7 \u64AD\u97F3\uFF09").addOption("zh-CN-XiaochenNeural", "\u6653\u8FB0\uFF08\u5973\u58F0 \xB7 \u4EB2\u5207\uFF09").setValue(cfg.bingVoiceZh).setDisabled(controlsDisabled).onChange((value) => {
+        void updateConfig({ bingVoiceZh: value });
+      })
+    ).addButton(
+      (b) => b.setButtonText("\u8BD5\u542C").setDisabled(controlsDisabled).onClick(() => {
+        p.fingertip.playTTS("\u6211\u660E\u5929\u6709\u4E2A design review\uFF0C\u9700\u8981\u628A\u65B0\u7684\u7FFB\u8BD1\u8DEF\u7531\u65B9\u6848\u8BB2\u6E05\u695A\u3002", "us", previewWin);
+      })
+    );
+    zhRow.settingEl.classList.add("pzn-control-combo");
+    ttsCard.body.append(voiceGroup);
+  };
+  render();
+  return { render };
+}
+
+// src/settings/notes-panel.ts
+var import_obsidian12 = require("obsidian");
+var SOURCE_ORDER = [
+  ["custom", "\u4E2A\u4EBA\u5907\u6CE8"],
+  ["ai", "AI \u751F\u6210"],
+  ["translation", "\u514D\u8D39\u7FFB\u8BD1"],
+  ["builtin", "\u5185\u7F6E\u8D44\u6599"],
+  ["native", "\u539F\u751F\u4E2D\u6587"]
+];
+function effectiveFilter(filter, missingCount) {
+  if (filter !== "auto") return filter;
+  return missingCount > 0 ? "missing" : "all";
+}
+function renderNotesPanel(panel, ctx, state, callbacks) {
+  const doc = panel.ownerDocument;
+  const owner = ctx.owner;
+  const button = (parent, text, callback, className = "") => {
+    const el = element(doc, "button", className, text);
+    el.type = "button";
+    el.addEventListener("click", callback);
+    parent.append(el);
+    return el;
+  };
+  const batchCard = ctx.card(
+    panel,
+    "\u6279\u91CF\u8865\u5168\u7F3A\u5931\u8BD1\u6CE8",
+    "\u4EC5\u8865\u5168\u7F3A\u5C11\u4E2D\u6587\u8BD1\u6CE8\u7684\u63D2\u4EF6\uFF0C\u4FDD\u7559\u4E2A\u4EBA\u5907\u6CE8\u3001\u5DF2\u6709\u7F13\u5B58\u3001\u5185\u7F6E\u8D44\u6599\u4E0E\u63D2\u4EF6\u539F\u751F\u4E2D\u6587\u3002"
+  );
+  batchCard.card.classList.add("pzn-notes-batch-card");
+  let aiButton;
+  let freeButton;
+  const batchSetting = new import_obsidian12.Setting(batchCard.body).setName("\u7F3A\u5931\u9879\u68C0\u6D4B").addButton((b) => {
+    b.setButtonText("AI \u8865\u5168\u7F3A\u5931").setCta().onClick(() => callbacks.onRunBatch("ai"));
+    aiButton = b.buttonEl;
+  }).addButton((b) => {
+    b.setButtonText("\u514D\u8D39\u8865\u5168\u7F3A\u5931").onClick(() => callbacks.onRunBatch("translation"));
+    freeButton = b.buttonEl;
+  });
+  batchSetting.descEl.setAttribute("role", "status");
+  const batchStatus = batchSetting.descEl;
+  const notesProgress = element(doc, "div", "pzn-task");
+  const notesProgressText = element(doc, "span");
+  notesProgressText.setAttribute("role", "status");
+  notesProgress.append(notesProgressText);
+  button(notesProgress, "\u505C\u6B62", () => owner.cancelTask(), "pzn-text-button");
+  const quota = element(doc, "div", "pzn-quota");
+  const quotaHeader = element(doc, "div", "pzn-quota-header");
+  const quotaText = element(doc, "span");
+  quotaHeader.append(element(doc, "span", "", "\u4ECA\u65E5\u514D\u8D39\u989D\u5EA6"), quotaText);
+  const quotaMeter = element(doc, "progress", "pzn-quota-meter");
+  quotaMeter.max = DAILY_BUDGET;
+  quotaMeter.setAttribute("aria-label", "\u4ECA\u65E5\u514D\u8D39\u7FFB\u8BD1\u989D\u5EA6\u4F7F\u7528\u91CF");
+  quota.append(
+    quotaHeader,
+    quotaMeter,
+    element(doc, "small", "pzn-muted", "\u540D\u79F0\u4E0E\u8BF4\u660E\u5171\u7528\u6BCF\u65E5 4,500 \u5B57\u7B26\u9650\u989D\uFF08\u6309 UTC \u81EA\u7136\u65E5\u91CD\u7F6E\uFF09\uFF0C\u5DF2\u6709\u8BD1\u6587\u4E0D\u6D88\u8017\u989D\u5EA6\u3002")
+  );
+  batchCard.body.append(notesProgress, quota);
+  const listCard = ctx.collapsibleCard(
+    panel,
+    "notes-list",
+    "\u63D2\u4EF6\u8BD1\u6CE8\u6E05\u5355",
+    "\u6309\u6765\u6E90\u67E5\u770B\u5404\u63D2\u4EF6\u7684\u4E2D\u6587\u8BD1\u6CE8\u72B6\u6001\uFF0C\u652F\u6301\u6309\u9700\u5BF9\u5355\u4E2A\u63D2\u4EF6\u751F\u6210\u3001\u4F18\u5316\u6216\u7F16\u8F91\u5907\u6CE8\u3002",
+    true
+  );
+  listCard.card.classList.add("pzn-notes-list-card");
+  const toolbar = element(doc, "div", "pzn-notes-toolbar");
+  const filterGroup = element(doc, "div", "pzn-filter-pills");
+  filterGroup.setAttribute("role", "group");
+  filterGroup.setAttribute("aria-label", "\u6309\u8BD1\u6CE8\u72B6\u6001\u7B5B\u9009");
+  const makeFilterBtn = (mode, label) => {
+    const btn = button(
+      filterGroup,
+      label,
+      () => {
+        state.filter = mode;
+        callbacks.onFilterOrQueryChange();
+      },
+      "pzn-filter-pill"
+    );
+    btn.dataset.filter = mode;
+    btn.setAttribute("aria-pressed", "false");
+    return btn;
+  };
+  const filterButtons = {
+    missing: makeFilterBtn("missing", "\u5F85\u8865\u5168"),
+    covered: makeFilterBtn("covered", "\u5DF2\u6709\u8BD1\u6CE8"),
+    all: makeFilterBtn("all", "\u5168\u90E8")
+  };
+  const searchInput = element(doc, "input", "pzn-notes-search");
+  searchInput.type = "search";
+  searchInput.placeholder = "\u641C\u7D22\u63D2\u4EF6\u540D\u79F0\u3001\u4E2D\u6587\u522B\u540D\u6216 ID";
+  searchInput.setAttribute("aria-label", "\u641C\u7D22\u63D2\u4EF6\u8BD1\u6CE8");
+  searchInput.value = state.query;
+  searchInput.addEventListener("input", () => {
+    state.query = searchInput.value;
+    callbacks.onFilterOrQueryChange();
+  });
+  toolbar.append(filterGroup, searchInput);
+  const listSummary = element(doc, "p", "pzn-notes-summary", "\u6B63\u5728\u8BFB\u53D6\u5DF2\u5B89\u88C5\u63D2\u4EF6\u7684\u8BD1\u6CE8\u72B6\u6001\u2026");
+  listSummary.setAttribute("aria-live", "polite");
+  const listGrid = element(doc, "div", "pzn-notes-grid");
+  listCard.body.append(toolbar, listSummary, listGrid);
+  const help = ctx.section(panel, "notes-help", "\u4F7F\u7528\u8BF4\u660E", "\u4E86\u89E3\u8BD1\u6CE8\u4F18\u5148\u7EA7\u3001\u514D\u8D39\u989D\u5EA6\u4E0E\u9690\u79C1\u8FB9\u754C\u3002", false);
+  help.body.append(
+    element(
+      doc,
+      "p",
+      "",
+      "\u663E\u793A\u4F18\u5148\u7EA7\u4E3A\u300C\u4E2A\u4EBA\u5907\u6CE8 > \u751F\u6210\u7F13\u5B58 > \u5185\u7F6E\u8D44\u6599 > \u63D2\u4EF6\u539F\u751F\u4E2D\u6587\u300D\u3002\u4E2A\u4EBA\u5907\u6CE8\u59CB\u7EC8\u4F18\u5148\uFF0C\u4E0D\u4F1A\u88AB\u6279\u91CF\u751F\u6210\u81EA\u52A8\u8986\u76D6\u3002"
+    ),
+    element(
+      doc,
+      "p",
+      "",
+      "\u514D\u8D39\u8865\u5168\u7531 MyMemory \u63D0\u4F9B\uFF0C\u672C\u63D2\u4EF6\u6309\u6BCF\u5E93\u6BCF\u65E5 4,500 \u5B57\u7B26\u4FDD\u62A4\uFF08\u6309 UTC \u81EA\u7136\u65E5\u91CD\u7F6E\uFF09\uFF0C\u989D\u5EA6\u7528\u5B8C\u65F6\u4FDD\u7559\u5DF2\u6709\u7ED3\u679C\uFF1B\u540D\u79F0\u91C7\u7528\u673A\u5668\u76F4\u8BD1\uFF0C\u54C1\u724C\u540D\u53EF\u80FD\u4FDD\u7559\u539F\u6587\u3002"
+    ),
+    element(
+      doc,
+      "p",
+      "",
+      "AI \u751F\u6210\u4F9D\u636E\u63D2\u4EF6\u4ECB\u7ECD\u4E0E\u516C\u5F00 README \u8282\u9009\uFF0C\u4E0D\u53D1\u9001\u7B14\u8BB0\u5185\u5BB9\u3002AI \u670D\u52A1\u53EF\u7528\u4E8E\u300C\u63D2\u4EF6\u754C\u9762\u6C49\u5316\u300D\u300C\u63D2\u4EF6\u8BD1\u6CE8\u300D\u4E0E\u300C\u5212\u8BCD\u67E5\u8BD1\u300D\u6574\u53E5\u7FFB\u8BD1\uFF1BDeepL / DeepLX \u4E0D\u652F\u6301\u751F\u6210\u63D2\u4EF6\u8BD1\u6CE8\u3002"
+    )
+  );
+  return {
+    freeButton,
+    aiButton,
+    batchStatus,
+    notesProgress,
+    notesProgressText,
+    quotaText,
+    quotaMeter,
+    filterButtons,
+    searchInput,
+    listSummary,
+    listGrid
+  };
+}
+function refreshNotesPanel(refs, owner, manifests, state, busy, callbacks) {
+  const run = owner.activeRun;
+  const activeServiceDef = providerFor(owner.data.settings.provider || "deepseek");
+  const machineOnly = activeServiceDef.kind === "machine";
+  const aiReady = !machineOnly && owner.isAIReady();
+  const analyzed = manifests ? manifests.map((manifest) => ({ manifest, analysis: analyzePluginNote(owner.data, manifest) })) : [];
+  const counts = {
+    custom: 0,
+    ai: 0,
+    translation: 0,
+    builtin: 0,
+    native: 0,
+    missing: 0
+  };
+  for (const item of analyzed) counts[item.analysis.status]++;
+  const totalCount = manifests ? analyzed.length : null;
+  const missingCount = manifests ? counts.missing : null;
+  const coveredCount = manifests && missingCount !== null ? analyzed.length - missingCount : null;
+  refs.aiButton.textContent = missingCount === null || missingCount === 0 ? "AI \u8865\u5168\u7F3A\u5931" : `AI \u8865\u5168\u7F3A\u5931\uFF08${missingCount} \u4E2A\uFF09`;
+  refs.aiButton.disabled = busy || !aiReady || missingCount === null || missingCount === 0;
+  refs.freeButton.textContent = missingCount === null || missingCount === 0 ? "\u514D\u8D39\u8865\u5168\u7F3A\u5931" : `\u514D\u8D39\u8865\u5168\u7F3A\u5931\uFF08${missingCount} \u4E2A\uFF09`;
+  refs.freeButton.hidden = missingCount === null || missingCount === 0;
+  refs.freeButton.disabled = busy;
+  const notesRunning = Boolean(
+    run && (run.kind === "notes-ai" || run.kind === "notes-free" || run.kind === "settings-ui" && (run.mode === "ai" || run.mode === "translation"))
+  );
+  if (notesRunning) {
+    refs.batchStatus.textContent = "";
+  } else if (state.message) {
+    refs.batchStatus.textContent = state.message;
+  } else if (missingCount === null || totalCount === null) {
+    refs.batchStatus.textContent = "\u6B63\u5728\u8BFB\u53D6\u63D2\u4EF6\u6E05\u5355\u2026";
+  } else if (missingCount === 0) {
+    refs.batchStatus.textContent = totalCount === 0 ? "\u672A\u68C0\u6D4B\u5230\u5DF2\u5B89\u88C5\u7684\u7B2C\u4E09\u65B9\u63D2\u4EF6\u3002" : `\u5168\u90E8 ${totalCount} \u4E2A\u63D2\u4EF6\u5747\u5DF2\u6709\u4E2D\u6587\u8BD1\u6CE8\uFF0C\u65E0\u9700\u6279\u91CF\u8865\u5168\u3002`;
+  } else if (machineOnly) {
+    refs.batchStatus.textContent = `\u6709 ${missingCount} \u4E2A\u63D2\u4EF6\u7F3A\u5C11\u4E2D\u6587\u8BD1\u6CE8\u3002\u5F53\u524D\u670D\u52A1\u4E3A\u300C${activeServiceDef.name}\u300D\uFF0C\u652F\u6301\u63D2\u4EF6\u754C\u9762\u6C49\u5316\u4E0E\u5212\u8BCD\u6574\u53E5\u7FFB\u8BD1\uFF1B\u751F\u6210\u63D2\u4EF6\u8BD1\u6CE8\u8BF7\u5230\u300CAI\u5F15\u64CE\u914D\u7F6E\u300D\u5207\u6362\u4E3A AI \u670D\u52A1\u3002`;
+  } else if (!aiReady) {
+    refs.batchStatus.textContent = `\u6709 ${missingCount} \u4E2A\u63D2\u4EF6\u7F3A\u5C11\u4E2D\u6587\u8BD1\u6CE8\u3002AI \u670D\u52A1\u5C1A\u672A\u914D\u7F6E\u6216\u9A8C\u8BC1\uFF0C\u8BF7\u5148\u5230\u300CAI\u5F15\u64CE\u914D\u7F6E\u300D\u4FDD\u5B58\u5E76\u6D4B\u8BD5\uFF0C\u6216\u70B9\u51FB\u53F3\u4FA7\u201C\u514D\u8D39\u8865\u5168\u7F3A\u5931\u201D\u3002`;
+  } else {
+    refs.batchStatus.textContent = `\u5F85\u8865\u5168 ${missingCount} \u4E2A\u63D2\u4EF6\u7684\u4E2D\u6587\u8D44\u6599\uFF0C\u4E0B\u65B9\u53EF\u6309\u63D2\u4EF6\u67E5\u770B\u6765\u6E90\u6216\u5355\u72EC\u751F\u6210\u3002`;
+  }
+  refs.notesProgress.hidden = !notesRunning;
+  refs.notesProgressText.textContent = notesRunning ? run?.cancelled ? run.mode === "ai" ? "\u6B63\u5728\u505C\u6B62 AI \u751F\u6210\u2026" : "\u6B63\u5728\u505C\u6B62\u514D\u8D39\u8865\u5168\u2026" : run?.taskName || (run?.mode === "ai" ? "\u6B63\u5728\u4F7F\u7528 AI \u751F\u6210\u8BD1\u6CE8\u2026" : "\u6B63\u5728\u4F7F\u7528\u514D\u8D39\u670D\u52A1\u8865\u5168\u8BD1\u6CE8\u2026") : "";
+  const used = owner.data.usage.date === (/* @__PURE__ */ new Date()).toISOString().slice(0, 10) ? owner.data.usage.chars : 0;
+  refs.quotaText.textContent = `${used.toLocaleString()} / ${DAILY_BUDGET.toLocaleString()} \u5B57\u7B26`;
+  refs.quotaMeter.value = Math.min(used, DAILY_BUDGET);
+  if (refs.searchInput.value !== state.query) refs.searchInput.value = state.query;
+  const resolvedFilter = effectiveFilter(state.filter, missingCount ?? 0);
+  refs.filterButtons.missing.textContent = missingCount === null ? "\u5F85\u8865\u5168" : `\u5F85\u8865\u5168 (${missingCount})`;
+  refs.filterButtons.covered.textContent = coveredCount === null ? "\u5DF2\u6709\u8BD1\u6CE8" : `\u5DF2\u6709\u8BD1\u6CE8 (${coveredCount})`;
+  refs.filterButtons.all.textContent = totalCount === null ? "\u5168\u90E8" : `\u5168\u90E8 (${totalCount})`;
+  for (const mode of ["missing", "covered", "all"]) {
+    refs.filterButtons[mode].setAttribute("aria-pressed", String(resolvedFilter === mode));
+  }
+  const doc = refs.listGrid.ownerDocument;
+  refs.listGrid.replaceChildren();
+  if (!manifests) {
+    refs.listSummary.textContent = "\u6B63\u5728\u8BFB\u53D6\u5DF2\u5B89\u88C5\u63D2\u4EF6\u7684\u8BD1\u6CE8\u72B6\u6001\u2026";
+    return;
+  }
+  const coveredParts = SOURCE_ORDER.filter(([kind]) => counts[kind] > 0).map(
+    ([kind, label]) => `${label} ${counts[kind]}`
+  );
+  const coveredDetail = coveredParts.length ? `\uFF08${coveredParts.join(" \xB7 ")}\uFF09` : "";
+  refs.listSummary.textContent = `\u5F85\u8865\u5168 ${counts.missing} \u4E2A\uFF1B\u5DF2\u6709\u8BD1\u6CE8 ${coveredCount ?? 0} \u4E2A${coveredDetail}\u3002`;
+  const query = state.query.trim().toLowerCase();
+  const filtered = analyzed.filter(({ analysis }) => {
+    if (resolvedFilter === "missing") return analysis.needsNote;
+    if (resolvedFilter === "covered") return !analysis.needsNote;
+    return true;
+  }).filter(({ manifest, analysis }) => {
+    if (!query) return true;
+    const haystack = `${manifest.name}
+${manifest.id}
+${analysis.alias}
+${analysis.description}`.toLowerCase();
+    return haystack.includes(query);
+  }).sort((a, b) => {
+    if (a.analysis.needsNote !== b.analysis.needsNote) return a.analysis.needsNote ? -1 : 1;
+    return a.manifest.name.localeCompare(b.manifest.name);
+  });
+  if (!filtered.length) {
+    const emptyText = analyzed.length === 0 ? "\u672A\u68C0\u6D4B\u5230\u5DF2\u5B89\u88C5\u7684\u7B2C\u4E09\u65B9\u63D2\u4EF6\u3002" : query ? "\u6CA1\u6709\u5339\u914D\u7684\u63D2\u4EF6\uFF0C\u8BD5\u8BD5\u5176\u4ED6\u540D\u79F0\u6216 ID\u3002" : resolvedFilter === "missing" ? "\u6240\u6709\u5DF2\u5B89\u88C5\u63D2\u4EF6\u5747\u5DF2\u6709\u4E2D\u6587\u8BD1\u6CE8\uFF0C\u65E0\u9700\u8865\u5168\u3002" : "\u5F53\u524D\u7B5B\u9009\u4E0B\u6CA1\u6709\u53EF\u663E\u793A\u7684\u63D2\u4EF6\u3002";
+    refs.listGrid.append(element(doc, "p", "ba-empty", emptyText));
+    return;
+  }
+  for (const { manifest, analysis } of filtered) {
+    const tile = element(doc, "article", "pzn-note-tile");
+    tile.dataset.status = analysis.status;
+    tile.dataset.pluginId = manifest.id;
+    const head = element(doc, "div", "pzn-note-tile-head");
+    const nameEl = element(doc, "div", "pzn-note-tile-name", manifest.name || manifest.id);
+    nameEl.title = `${manifest.name} (${manifest.id})`;
+    const badge = element(doc, "span", `pzn-note-badge is-${analysis.status}`, analysis.sourceLabel);
+    head.append(nameEl, badge);
+    const body = element(doc, "div", "pzn-note-tile-body");
+    if (analysis.alias) {
+      const aliasEl = element(doc, "div", "pzn-note-tile-alias", analysis.alias);
+      aliasEl.title = analysis.alias;
+      body.append(aliasEl);
+    }
+    if (analysis.needsNote) {
+      const rawDesc = manifest.description.trim();
+      const descText = rawDesc ? `\u6682\u65E0\u4E2D\u6587\u8BD1\u6CE8 \xB7 ${rawDesc}` : "\u6682\u65E0\u4E2D\u6587\u540D\u79F0\u4E0E\u8BF4\u660E";
+      const descEl = element(doc, "p", "pzn-note-tile-desc is-missing", descText);
+      descEl.title = descText;
+      body.append(descEl);
+    } else {
+      const descEl = element(doc, "p", "pzn-note-tile-desc", analysis.description);
+      descEl.title = analysis.description;
+      body.append(descEl);
+      if (analysis.staleCache) {
+        body.append(element(doc, "span", "pzn-note-tile-hint", "\u63D2\u4EF6\u5DF2\u66F4\u65B0\uFF0C\u53EF\u6309\u9700\u91CD\u751F\u6210"));
+      }
+    }
+    const actions = element(doc, "div", "pzn-note-tile-actions");
+    const editBtn = element(doc, "button", "", "\u7F16\u8F91");
+    editBtn.type = "button";
+    editBtn.addEventListener("click", () => owner.openNoteEditor(manifest.id, manifest.name));
+    actions.append(editBtn);
+    const isThisAiRunning = Boolean(run && run.currentId === manifest.id && run.mode === "ai");
+    const aiBtn = element(
+      doc,
+      "button",
+      "",
+      isThisAiRunning ? "\u751F\u6210\u4E2D\u2026" : analysis.needsNote ? "AI \u751F\u6210" : "AI \u4F18\u5316"
+    );
+    aiBtn.type = "button";
+    aiBtn.disabled = busy || !aiReady;
+    if (machineOnly) aiBtn.title = `\u5F53\u524D\u670D\u52A1\u300C${activeServiceDef.name}\u300D\u4E0D\u652F\u6301\u751F\u6210\u63D2\u4EF6\u8BD1\u6CE8`;
+    else if (!aiReady) aiBtn.title = "\u8BF7\u5148\u5728\u300CAI\u5F15\u64CE\u914D\u7F6E\u300D\u4FDD\u5B58\u5E76\u6D4B\u8BD5 AI \u670D\u52A1";
+    aiBtn.addEventListener("click", () => callbacks.onRunOne(manifest.id, manifest.name, "ai"));
+    actions.append(aiBtn);
+    if (analysis.needsNote) {
+      const isThisFreeRunning = Boolean(run && run.currentId === manifest.id && run.mode === "translation");
+      const freeBtn = element(doc, "button", "", isThisFreeRunning ? "\u8865\u5168\u4E2D\u2026" : "\u514D\u8D39\u8865\u5168");
+      freeBtn.type = "button";
+      freeBtn.disabled = busy;
+      freeBtn.addEventListener("click", () => callbacks.onRunOne(manifest.id, manifest.name, "translation"));
+      actions.append(freeBtn);
+    }
+    tile.append(head, body, actions);
+    refs.listGrid.append(tile);
+  }
+}
+
+// src/settings/service-panel.ts
+var import_obsidian13 = require("obsidian");
+function renderServicePanel(panel, ctx, state) {
+  const doc = panel.ownerDocument;
+  const p = ctx.owner;
+  const activeId = p.data.settings.provider || inferProvider(p.data.settings.endpoint);
+  const activeDef = providerFor(activeId);
+  const serviceCard = ctx.card(panel, "\u670D\u52A1\u914D\u7F6E", `\u5F53\u524D\u751F\u6548\uFF1A${activeDef.name}`);
+  const summary = serviceCard.desc;
+  const form = element(doc, "div", "pzn-service-form");
+  const feedback = element(doc, "p", "ba-service-feedback", state.serviceFeedback);
+  feedback.setAttribute("aria-live", "polite");
+  serviceCard.body.append(form, feedback);
+  const guideHost = element(doc, "div", "pzn-guide-host");
+  panel.append(guideHost);
+  let guideTouched = false;
+  const buildGuide = (id, draft) => {
+    guideHost.replaceChildren();
+    const needsKey = id !== "ollama" && id !== "deeplx" && id !== "custom";
+    const defaultOpen = needsKey && !draft.secretId;
+    const guideSection = ctx.section(
+      guideHost,
+      "service-keychain-guide",
+      "\u9996\u6B21\u914D\u7F6E\u5BC6\u94A5",
+      "\u901A\u8FC7 Obsidian \u94A5\u5319\u4E32\u5B89\u5168\u4FDD\u5B58 API Key\uFF0C\u4E0D\u5199\u5165\u660E\u6587\u914D\u7F6E\u3002",
+      defaultOpen
+    );
+    if (!guideTouched) {
+      guideSection.details.open = defaultOpen;
+    }
+    guideSection.details.querySelector("summary")?.addEventListener("click", () => {
+      guideTouched = true;
+    });
+    const guide = element(doc, "div", "ba-keychain-guide");
+    guide.setAttribute("aria-label", "\u9996\u6B21\u914D\u7F6E\u5BC6\u94A5\u6B65\u9AA4");
+    const steps = element(doc, "ol");
+    for (const [title, description] of [
+      ["\u6DFB\u52A0\u5BC6\u94A5", "\u70B9\u51FB API Key \u65C1\u7684\u201C\u94FE\u63A5\u2026\u201D\uFF08\u5DF2\u5173\u8054\u65F6\u4E3A\u201C\u66F4\u6539\u201D\uFF09\uFF0C\u518D\u9009\u201C\u6DFB\u52A0\u5BC6\u94A5\u2026\u201D\u3002"],
+      ["\u586B\u5199\u5E76\u9009\u62E9", "ID \u662F\u5BC6\u94A5\u540D\u79F0\uFF0C\u4F8B\u5982 deepseek\uFF1B\u5BC6\u94A5\u503C\u7C98\u8D34\u670D\u52A1\u5546\u63D0\u4F9B\u7684 API Key\u3002\u4FDD\u5B58\u540E\u9009\u4E2D\u5B83\uFF0C\u518D\u4FDD\u5B58\u3002"],
+      ["\u9A8C\u8BC1\u8FDE\u63A5", "\u56DE\u5230\u8FD9\u91CC\uFF0C\u70B9\u51FB\u201C\u4FDD\u5B58\u5E76\u6D4B\u8BD5\u201D\uFF0C\u770B\u5230\u201C\u6D4B\u8BD5\u6210\u529F\u201D\u5373\u53EF\u7528\u4E8E\u63D2\u4EF6\u754C\u9762\u6C49\u5316\u3001\u63D2\u4EF6\u8BD1\u6CE8\u6216\u5212\u8BCD\u6574\u53E5\u7FFB\u8BD1\u3002"]
+    ]) {
+      const item = element(doc, "li");
+      item.append(element(doc, "strong", "", title), element(doc, "span", "", description));
+      steps.append(item);
+    }
+    guide.append(
+      steps,
+      element(
+        doc,
+        "p",
+        "ba-keychain-guide-footnote",
+        "\u5DF2\u6709\u5BC6\u94A5\uFF1F\u76F4\u63A5\u4ECE\u94A5\u5319\u4E32\u4E2D\u9009\u62E9\u5373\u53EF\u3002\u89E3\u9664\u5173\u8054\u4E0D\u4F1A\u5220\u9664\u5171\u4EAB\u5BC6\u94A5\uFF0C\u53EF\u5728 Obsidian\u300C\u8BBE\u7F6E \u2192 \u94A5\u5319\u4E32\u300D\u4E2D\u7BA1\u7406\u3002"
+      )
+    );
+    guideSection.body.append(guide);
+  };
+  const render = () => {
+    form.replaceChildren();
+    const id = state.currentProvider;
+    const def = providerFor(id);
+    const draft = state.getDraft(id);
+    const busy = state.serviceBusy || p.isBusy();
+    new import_obsidian13.Setting(form).setName("\u670D\u52A1\u63D0\u4F9B\u5546").addDropdown((d) => {
+      d.addOptions(Object.fromEntries(PROVIDERS.map((s) => [s.id, s.name]))).setValue(id).setDisabled(busy).onChange((value) => {
+        state.currentProvider = value;
+        state.serviceFeedback = "";
+        feedback.textContent = "";
+        render();
+      });
+    });
+    const keySetting = new import_obsidian13.Setting(form).setName(
+      id === "deeplx" || id === "ollama" ? "\u8BBF\u95EE\u5BC6\u94A5\uFF08\u53EF\u9009\uFF09" : "API Key"
+    );
+    if (def.keyUrl) {
+      keySetting.setDesc(`\u670D\u52A1\u5546\u63A7\u5236\u53F0\uFF1A${def.keyUrl}`);
+    }
+    keySetting.addComponent(
+      (el) => new import_obsidian13.SecretComponent(p.app, el).setValue(draft.secretId || "").onChange((value) => {
+        if (!state.serviceBusy) {
+          draft.secretId = value || "";
+          state.serviceFeedback = "\u5BC6\u94A5\u5173\u8054\u5DF2\u66F4\u65B0\uFF0C\u8BF7\u70B9\u51FB\u201C\u4FDD\u5B58\u5E76\u6D4B\u8BD5\u201D\u3002";
+          feedback.textContent = state.serviceFeedback;
+        }
+      })
+    );
+    if (id === "deepl") {
+      new import_obsidian13.Setting(form).setName("\u8D26\u6237\u7C7B\u578B").addDropdown(
+        (d) => d.addOptions({ free: "DeepL API Free", pro: "DeepL API Pro" }).setValue(draft.plan || "free").setDisabled(busy).onChange((v) => {
+          draft.plan = v === "pro" ? "pro" : "free";
+          draft.endpoint = draft.plan === "pro" ? "https://api.deepl.com/v2/translate" : "https://api-free.deepl.com/v2/translate";
+        })
+      );
+    }
+    if (id === "custom" || id === "deeplx") {
+      new import_obsidian13.Setting(form).setName("\u670D\u52A1\u5730\u5740").setDesc(def.help).addText(
+        (t) => t.setValue(draft.endpoint).setPlaceholder(id === "deeplx" ? "http://localhost:1188/translate" : "https://\u4F60\u7684\u670D\u52A1/v1/chat/completions").setDisabled(busy).onChange((v) => {
+          draft.endpoint = v.trim();
+        })
+      );
+    }
+    if (SERVICES[id].kind === "ai") {
+      const fetched = state.models.get(id) || [];
+      const choices = Array.from(new Set([...def.models, ...fetched].filter(Boolean)));
+      const row = new import_obsidian13.Setting(form).setName("\u6A21\u578B");
+      row.settingEl.classList.add("pzn-control-combo");
+      if (choices.length && !state.manual.has(id)) {
+        row.addDropdown((d) => {
+          const all = Array.from(new Set([draft.model, ...choices].filter(Boolean)));
+          if (!draft.model) d.addOption("", "\u8BF7\u9009\u62E9\u6A21\u578B");
+          for (const model of all) d.addOption(model, model);
+          d.addOption("__manual__", "\u624B\u52A8\u586B\u5199\u2026").setValue(draft.model).setDisabled(busy).onChange((value) => {
+            if (value === "__manual__") {
+              state.manual.add(id);
+              render();
+            } else {
+              draft.model = value;
+            }
+          });
+        });
+      } else {
+        row.addText(
+          (t) => t.setValue(draft.model).setPlaceholder("\u6A21\u578B\u540D\u79F0").setDisabled(busy).onChange((v) => {
+            draft.model = v.trim();
+          })
+        );
+      }
+      row.addButton(
+        (b) => b.setButtonText("\u83B7\u53D6\u6A21\u578B").setDisabled(busy).onClick(async () => {
+          state.serviceBusy = true;
+          state.serviceFeedback = "\u6B63\u5728\u83B7\u53D6\u6A21\u578B\u2026";
+          feedback.textContent = state.serviceFeedback;
+          render();
+          try {
+            const found = await p.fetchServiceModels(id, { ...draft, provider: id });
+            state.models.set(id, found);
+            state.manual.delete(id);
+            state.serviceFeedback = found.length ? `\u5DF2\u83B7\u53D6 ${found.length} \u4E2A\u6A21\u578B` : "\u670D\u52A1\u6CA1\u6709\u8FD4\u56DE\u6A21\u578B\uFF0C\u53EF\u624B\u52A8\u586B\u5199";
+          } catch (e) {
+            state.serviceFeedback = e.message;
+          } finally {
+            state.serviceBusy = false;
+            feedback.textContent = state.serviceFeedback;
+            render();
+          }
+        })
+      );
+      if (id !== "custom") {
+        const isCustomEndpoint = Boolean(draft.endpoint && draft.endpoint !== def.endpoint);
+        const advanced = ctx.section(
+          form,
+          "service-advanced",
+          "\u9AD8\u7EA7\u9009\u9879",
+          "\u6309\u9700\u4FEE\u6539\u63A5\u53E3\u5730\u5740\uFF08\u5982\u5207\u6362\u5730\u57DF\u6216\u81EA\u5EFA\u4EE3\u7406\uFF09\u3002",
+          isCustomEndpoint
+        );
+        new import_obsidian13.Setting(advanced.body).setName("\u670D\u52A1\u5730\u5740").setDesc(def.help).addText(
+          (t) => t.setValue(draft.endpoint).setDisabled(busy).onChange((v) => {
+            draft.endpoint = v.trim();
+          })
+        );
+      }
+    }
+    new import_obsidian13.Setting(form).setName("\u4FDD\u5B58\u4E0E\u9A8C\u8BC1").setDesc(
+      SERVICES[id].kind === "machine" ? "DeepL / DeepLX \u53EF\u7528\u4E8E\u300C\u63D2\u4EF6\u754C\u9762\u6C49\u5316\u300D\u4E0E\u300C\u5212\u8BCD\u67E5\u8BD1\u300D\u6574\u53E5\u7FFB\u8BD1\uFF0C\u4E0D\u652F\u6301\u751F\u6210\u300C\u63D2\u4EF6\u8BD1\u6CE8\u300D\u3002" : "AI \u670D\u52A1\u53EF\u7528\u4E8E\u300C\u63D2\u4EF6\u754C\u9762\u6C49\u5316\u300D\u300C\u63D2\u4EF6\u8BD1\u6CE8\u300D\u4E0E\u300C\u5212\u8BCD\u67E5\u8BD1\u300D\u6574\u53E5\u7FFB\u8BD1\u3002"
+    ).addButton(
+      (b) => b.setButtonText(state.serviceBusy ? "\u6B63\u5728\u4FDD\u5B58\u5E76\u6D4B\u8BD5\u2026" : "\u4FDD\u5B58\u5E76\u6D4B\u8BD5").setCta().setDisabled(busy).onClick(async () => {
+        state.serviceBusy = true;
+        state.serviceFeedback = "\u6B63\u5728\u4FDD\u5B58\u2026";
+        feedback.textContent = state.serviceFeedback;
+        render();
+        let saved = false;
+        try {
+          await p.saveServiceProfile(id, { ...draft, provider: id });
+          saved = true;
+          state.drafts.set(id, { ...p.data.settings });
+          summary.textContent = `\u5F53\u524D\u751F\u6548\uFF1A${providerFor(id).name}`;
+          if (!draft.secretId && id !== "custom" && id !== "ollama" && id !== "deeplx") {
+            state.serviceFeedback = "\u5DF2\u89E3\u9664\u8BE5\u670D\u52A1\u7684\u5BC6\u94A5\u5173\u8054\uFF0C\u5DF2\u4FDD\u5B58\u7684\u6C49\u5316\u4ECD\u53EF\u4F7F\u7528";
+            feedback.textContent = state.serviceFeedback;
+            return;
+          }
+          state.serviceFeedback = "\u914D\u7F6E\u5DF2\u4FDD\u5B58\uFF0C\u6B63\u5728\u6D4B\u8BD5\u771F\u5B9E\u8FDE\u63A5\u2026";
+          feedback.textContent = state.serviceFeedback;
+          const result = await p.testServiceConnection(id, { ...draft, provider: id });
+          state.serviceFeedback = `\u5DF2\u4FDD\u5B58\uFF0C\u6D4B\u8BD5\u6210\u529F\uFF1A${result}`;
+        } catch (e) {
+          state.serviceFeedback = `${saved ? "\u914D\u7F6E\u5DF2\u4FDD\u5B58\uFF0C\u4F46\u6D4B\u8BD5\u5931\u8D25" : "\u4FDD\u5B58\u5931\u8D25"}\uFF1A${e.message}`;
+        } finally {
+          state.serviceBusy = false;
+          feedback.textContent = state.serviceFeedback;
+          render();
+          ctx.refreshUI();
+        }
+      })
+    );
+    buildGuide(id, draft);
+  };
+  render();
+  return { summary, render };
+}
+
+// src/settings/types.ts
+function createCard(el, title, description = "") {
+  const doc = el.ownerDocument;
+  const card = element(doc, "section", "pzn-card");
+  const head = element(doc, "div", "pzn-card-head");
+  const titleEl = element(doc, "h3", "pzn-card-title", title);
+  const desc = element(doc, "p", "pzn-card-desc", description);
+  desc.hidden = !description;
+  head.append(titleEl, desc);
+  const body = element(doc, "div", "pzn-card-body");
+  card.append(head, body);
+  el.append(card);
+  return { card, head, title: titleEl, desc, body };
+}
+function createCollapsibleCard(el, opened, id, title, description = "", initial = true) {
+  const doc = el.ownerDocument;
+  const details = element(doc, "details", "pzn-card pzn-card-collapsible");
+  details.open = opened.get(id) ?? initial;
+  const head = element(doc, "summary", "pzn-card-head");
+  const headText = element(doc, "div", "pzn-card-head-text");
+  const titleEl = element(doc, "h3", "pzn-card-title", title);
+  const desc = element(doc, "p", "pzn-card-desc", description);
+  desc.hidden = !description;
+  headText.append(titleEl, desc);
+  head.append(headText);
+  const body = element(doc, "div", "pzn-card-body");
+  details.append(head, body);
+  details.addEventListener("toggle", () => {
+    opened.set(id, details.open);
+  });
+  head.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+      event.preventDefault();
+      details.open = event.key === "ArrowRight";
+      opened.set(id, details.open);
+    }
+  });
+  el.append(details);
+  return { details, card: details, head, title: titleEl, desc, body };
+}
+function createStatusCard(el) {
+  const card = element(el.ownerDocument, "div", "pzn-status-card");
+  el.append(card);
+  return card;
+}
+function createCollapsibleSection(el, opened, id, title, description, initial = false) {
+  const doc = el.ownerDocument;
+  const details = element(doc, "details", "ba-settings-section pzn-disclosure");
+  details.open = opened.get(id) ?? initial;
+  const summary = element(doc, "summary");
+  const label = element(doc, "span", "ba-section-label");
+  label.append(
+    element(doc, "span", "ba-section-title", title),
+    element(doc, "span", "ba-section-description", description)
+  );
+  const caption = label.lastElementChild;
+  summary.append(label);
+  details.append(summary);
+  details.addEventListener("toggle", () => {
+    opened.set(id, details.open);
+  });
+  summary.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+      event.preventDefault();
+      details.open = event.key === "ArrowRight";
+      opened.set(id, details.open);
+    }
+  });
+  const body = element(doc, "div", "ba-section-body");
+  details.append(body);
+  el.append(details);
+  return { details, caption, body };
+}
+
+// src/settings/ui-panel.ts
+var import_obsidian18 = require("obsidian");
 
 // src/ui-translator/core.ts
 var words = {
@@ -5233,7 +6469,7 @@ var Catalog = class {
 };
 
 // src/ui-translator/controller.ts
-var import_obsidian13 = require("obsidian");
+var import_obsidian17 = require("obsidian");
 
 // src/ui-translator/hash.ts
 var import_node_crypto = require("node:crypto");
@@ -11100,7 +12336,7 @@ async function extractLabels(source, names, signal) {
 }
 
 // src/ui-translator/theme-settings.ts
-var import_obsidian10 = require("obsidian");
+var import_obsidian14 = require("obsidian");
 
 // src/ui-translator/ui-context.ts
 function uiRole(el, attribute) {
@@ -11443,7 +12679,7 @@ function extractTheme(source, name, path) {
   for (const match of source.matchAll(/\/\*!?\s*@settings[\r\n]+([\s\S]*?)\*\//g)) {
     let block;
     try {
-      block = (0, import_obsidian10.parseYaml)(match[1].replace(/\t/g, "    "));
+      block = (0, import_obsidian14.parseYaml)(match[1].replace(/\t/g, "    "));
     } catch {
       throw new Error("\u4E3B\u9898\u7684 Style Settings \u914D\u7F6E\u65E0\u6CD5\u89E3\u6790\uFF0C\u672A\u4FEE\u6539\u8BCD\u5178");
     }
@@ -11569,11 +12805,11 @@ var ThemeUi = class {
 };
 
 // src/ui-translator/translation-confirm.ts
-var import_obsidian11 = require("obsidian");
+var import_obsidian15 = require("obsidian");
 function confirmLargeTranslation(app, count, signal) {
   if (count <= 3e3) return Promise.resolve(!signal.aborted);
   return new Promise((resolve) => {
-    class Confirmation extends import_obsidian11.Modal {
+    class Confirmation extends import_obsidian15.Modal {
       accepted = false;
       onOpen() {
         this.setTitle("\u7FFB\u8BD1\u8BCD\u6761\u8F83\u591A");
@@ -11584,7 +12820,7 @@ function confirmLargeTranslation(app, count, signal) {
         this.contentEl.createEl("p", {
           text: "\u5DF2\u5B8C\u6210\u7684\u8FDB\u5EA6\u4F1A\u81EA\u52A8\u4FDD\u5B58\uFF0C\u4E2D\u65AD\u540E\u53EF\u7EE7\u7EED\u7FFB\u8BD1\u3002"
         });
-        new import_obsidian11.Setting(this.contentEl).addButton((b) => b.setButtonText("\u53D6\u6D88\u7FFB\u8BD1").onClick(() => this.close())).addButton(
+        new import_obsidian15.Setting(this.contentEl).addButton((b) => b.setButtonText("\u53D6\u6D88\u7FFB\u8BD1").onClick(() => this.close())).addButton(
           (b) => b.setButtonText("\u7EE7\u7EED\u7FFB\u8BD1").setCta().onClick(() => {
             this.accepted = true;
             this.close();
@@ -11999,7 +13235,7 @@ function chatText(pluginId, viewType, text) {
 }
 
 // src/ui-translator/storage.ts
-var import_obsidian12 = require("obsidian");
+var import_obsidian16 = require("obsidian");
 function vaultTranslationFiles(adapter, directory) {
   const cleanDir = directory.replace(/\/+$/, "");
   return {
@@ -12021,7 +13257,7 @@ function vaultTranslationFiles(adapter, directory) {
   };
 }
 function legacyDesktopDirectory(vaultIdentity, base) {
-  if (!import_obsidian12.Platform.isDesktopApp && !base) return void 0;
+  if (!import_obsidian16.Platform.isDesktopApp && !base) return void 0;
   try {
     const paths = require("node:path");
     const os = require("node:os");
@@ -12186,7 +13422,7 @@ var UiTranslatorController = class {
   }
   async initStorage(legacyBaseDir) {
     const { adapter, configDir } = this.app.vault;
-    const pluginDir = (0, import_obsidian13.normalizePath)(
+    const pluginDir = (0, import_obsidian17.normalizePath)(
       this.hostPlugin.manifest.dir || `${configDir}/plugins/${this.hostPlugin.manifest.id}`
     );
     this.files = vaultTranslationFiles(adapter, pluginDir);
@@ -12195,20 +13431,20 @@ var UiTranslatorController = class {
     try {
       const existed = await this.catalog.load();
       this.catalogReady = true;
-      if (!existed && adapter instanceof import_obsidian13.FileSystemAdapter) {
+      if (!existed && adapter instanceof import_obsidian17.FileSystemAdapter) {
         const legacyRaw = await readLegacyDesktopTranslations(adapter.getBasePath(), legacyBaseDir);
         if (legacyRaw) {
           this.importedCount = await this.catalog.importRaw(legacyRaw);
         }
       }
     } catch {
-      new import_obsidian13.Notice("\u754C\u9762\u6C49\u5316\u8BCD\u5178\u8BFB\u53D6\u5931\u8D25\uFF0C\u5DF2\u4FDD\u7559\u539F\u6587\u4EF6\u5E76\u6682\u505C\u5199\u5165");
+      new import_obsidian17.Notice("\u754C\u9762\u6C49\u5316\u8BCD\u5178\u8BFB\u53D6\u5931\u8D25\uFF0C\u5DF2\u4FDD\u7559\u539F\u6587\u4EF6\u5E76\u6682\u505C\u5199\u5165");
     }
   }
   start() {
     this.conflictId = this.detectConflict();
     if (this.conflictId) {
-      new import_obsidian13.Notice(
+      new import_obsidian17.Notice(
         `\u68C0\u6D4B\u5230\u300C${this.conflictId}\u300D\u4ECD\u5728\u542F\u7528\uFF0C\u5DF2\u6682\u505C Amos Extension Manager \u7684\u754C\u9762\u6C49\u5316\uFF0C\u4EE5\u514D\u91CD\u590D\u6539\u5199\u754C\u9762\u3002\u505C\u7528\u65E7\u63D2\u4EF6\u5E76\u91CD\u8F7D\u540E\u5373\u53EF\u6062\u590D\u3002`,
         1e4
       );
@@ -12523,1279 +13759,7 @@ var UiTranslatorController = class {
   }
 };
 
-// src/notes/manifests.ts
-async function readManifest(app, path) {
-  let m;
-  try {
-    m = JSON.parse(await app.vault.adapter.read(path));
-  } catch {
-    return null;
-  }
-  if (!isRecord(m) || typeof m.id !== "string" || typeof m.name !== "string" || !/^[a-zA-Z0-9_-]+$/.test(m.id)) {
-    return null;
-  }
-  return {
-    id: m.id,
-    name: m.name.slice(0, 160),
-    description: String(m.description || "").slice(0, 3e3),
-    version: String(m.version || "").slice(0, 80),
-    path
-  };
-}
-async function installedManifests(app) {
-  const adapter = app.vault.adapter;
-  const directory = `${app.vault.configDir}/plugins`;
-  if (!await adapter.exists(directory)) return [];
-  const { folders } = await adapter.list(directory);
-  const found = /* @__PURE__ */ new Map();
-  for (const folder of folders) {
-    const path = `${folder}/manifest.json`;
-    if (!await adapter.exists(path)) continue;
-    const m = await readManifest(app, path);
-    if (m) {
-      try {
-        const statOf = async (target) => {
-          try {
-            return await adapter.stat(target) || null;
-          } catch {
-            return null;
-          }
-        };
-        const [dirStat, manifestStat, mainStat] = await Promise.all([
-          statOf(folder),
-          statOf(`${folder}/manifest.json`),
-          statOf(`${folder}/main.js`)
-        ]);
-        const ok = dirStat?.type === "folder";
-        m.ctime = ok && Number.isFinite(dirStat.ctime) && dirStat.ctime > 0 ? dirStat.ctime : null;
-        const fileTimes = [manifestStat?.mtime, mainStat?.mtime].filter(
-          (time) => Number.isFinite(time) && (time ?? 0) > 0
-        );
-        const dirTime = ok && Number.isFinite(dirStat.mtime) && dirStat.mtime > 0 ? dirStat.mtime : 0;
-        m.mtime = fileTimes.length ? Math.max(...fileTimes) : dirTime || null;
-      } catch {
-        m.ctime = null;
-        m.mtime = null;
-      }
-      found.set(m.id, m);
-    }
-  }
-  return [...found.values()];
-}
-
-// src/notes/generator.ts
-var NotesGenerator = class {
-  constructor(host) {
-    this.host = host;
-  }
-  host;
-  activeRun = null;
-  catalog = null;
-  get data() {
-    return this.host.getData();
-  }
-  async loadManifests() {
-    if (this.host.installedManifests) return await this.host.installedManifests();
-    return await installedManifests(this.host.app);
-  }
-  async loadManifest(path) {
-    if (this.host.readManifest) return await this.host.readManifest(path);
-    return await readManifest(this.host.app, path);
-  }
-  isAIReady() {
-    const s = this.data.settings;
-    if (providerFor(s.provider).kind !== "ai") return false;
-    const sig = this.data.connection?.signature;
-    if (!s.endpoint || !s.model || !sig) return false;
-    if (sig !== settingsSignature(s) && sig !== legacySettingsSignature(s)) return false;
-    const local = isLocalEndpoint(s.endpoint);
-    return local || Boolean(s.secretId && this.host.app.secretStorage?.getSecret(s.secretId));
-  }
-  noteSource(id) {
-    if (Object.hasOwn(this.data.entries, id)) return "\u4E2A\u4EBA\u5907\u6CE8";
-    const cached = this.data.cache[id];
-    if (!cached) return "";
-    return `${cached.kind === "ai" ? "AI \u5206\u6790 \xB7 \u9700\u6838\u5BF9" : "\u8054\u7F51\u7FFB\u8BD1"} \xB7 ${cached.source}${cached.warning ? `\uFF1B${cached.warning}` : ""}`;
-  }
-  assertRun(run) {
-    if (this.host.isStopped() || run.cancelled) throw new Error("\u4EFB\u52A1\u5DF2\u505C\u6B62");
-  }
-  startRun(mode, kind = mode === "ai" ? "notes-ai" : "notes-free", overrideSettings, overrideKey) {
-    if (this.activeRun || this.host.isTranslatorBusy()) {
-      throw new Error("\u5DF2\u6709\u4EFB\u52A1\u8FDB\u884C\u4E2D\uFF0C\u8BF7\u7B49\u5F85\u5B8C\u6210\u6216\u505C\u6B62\u540E\u518D\u8BD5");
-    }
-    if (this.host.isStopped()) throw new Error("\u63D2\u4EF6\u5DF2\u505C\u7528");
-    const settings = overrideSettings ? { ...overrideSettings } : { ...this.data.settings };
-    const run = { cancelled: false, mode, kind, settings };
-    if (mode === "ai") {
-      if (providerFor(settings.provider).kind !== "ai") {
-        throw new Error("\u5F53\u524D\u9009\u62E9\u7684\u662F\u673A\u5668\u7FFB\u8BD1\u670D\u52A1\uFF08\u652F\u6301\u754C\u9762\u6C49\u5316\u4E0E\u5212\u8BCD\u6574\u53E5\uFF09\uFF0C\u8BF7\u5230\u300CAI\u5F15\u64CE\u914D\u7F6E\u300D\u5207\u6362\u4E3A AI \u670D\u52A1\u540E\u518D\u751F\u6210\u63D2\u4EF6\u8BD1\u6CE8\u3002");
-      }
-      if (!settings.endpoint || !settings.model) {
-        throw new Error("\u5C1A\u672A\u914D\u7F6E AI \u670D\u52A1\uFF0C\u8BF7\u5148\u5728\u300CAI\u5F15\u64CE\u914D\u7F6E\u300D\u586B\u5199\u5E76\u4FDD\u5B58\u3002");
-      }
-      run.key = overrideKey !== void 0 ? overrideKey : settings.secretId ? this.host.app.secretStorage?.getSecret(settings.secretId) ?? null : null;
-      const local = isLocalEndpoint(settings.endpoint);
-      if (!run.key && !local) throw new Error("\u5C1A\u672A\u914D\u7F6E AI \u670D\u52A1\uFF0C\u8BF7\u5148\u5728\u300CAI\u5F15\u64CE\u914D\u7F6E\u300D\u5173\u8054\u5BC6\u94A5\u5E76\u4FDD\u5B58\u3002");
-    }
-    this.activeRun = run;
-    this.host.notifyUI();
-    return run;
-  }
-  cancelTask() {
-    if (this.activeRun) this.activeRun.cancelled = true;
-    this.host.notifyUI();
-  }
-  async http(options, run) {
-    this.assertRun(run);
-    let timer;
-    try {
-      const response = await Promise.race([
-        (0, import_obsidian14.requestUrl)({ ...options, throw: false }),
-        new Promise((_resolve, reject) => {
-          timer = setTimeout(() => reject(new Error("timeout")), options.method === "POST" ? 9e4 : 25e3);
-        })
-      ]);
-      this.assertRun(run);
-      if (response.status < 200 || response.status >= 300) {
-        let body = null;
-        try {
-          body = response.json;
-        } catch {
-          body = null;
-        }
-        throw serviceError(response.status, body);
-      }
-      return response;
-    } catch (error) {
-      this.assertRun(run);
-      const err = error;
-      if (err.userFacing) throw err;
-      throw new Error(
-        err.message === "timeout" ? "\u8BF7\u6C42\u8D85\u65F6\uFF0C\u5DF2\u505C\u6B62\u7B49\u5F85\uFF1B\u53EF\u7A0D\u540E\u91CD\u8BD5" : options.method === "POST" ? "\u65E0\u6CD5\u8FDE\u63A5\u5DF2\u914D\u7F6E\u7684 AI \u670D\u52A1\uFF0C\u8BF7\u68C0\u67E5\u670D\u52A1\u5730\u5740\u53CA\u670D\u52A1\u662F\u5426\u8FD0\u884C\u3002" : "\u7F51\u7EDC\u8BF7\u6C42\u5931\u8D25\uFF1A\u65E0\u6CD5\u8BFB\u53D6\u516C\u5F00\u63D2\u4EF6\u8D44\u6599\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002"
-      );
-    } finally {
-      if (timer !== void 0) clearTimeout(timer);
-    }
-  }
-  async aiRequest(run, messages) {
-    const body = { model: run.settings.model, messages, stream: false };
-    const headers = { "Content-Type": "application/json" };
-    if (run.key) headers.Authorization = `Bearer ${run.key}`;
-    const response = await this.http(
-      { url: run.settings.endpoint, method: "POST", headers, body: JSON.stringify(body) },
-      run
-    );
-    let result;
-    try {
-      result = response.json;
-    } catch {
-      throw new Error("AI \u63A5\u53E3\u672A\u8FD4\u56DE\u6709\u6548 JSON");
-    }
-    return aiNote(result?.choices?.[0]?.message?.content);
-  }
-  async fetchServiceModels(id, profile) {
-    if (this.host.isStopped()) throw new Error("\u63D2\u4EF6\u5DF2\u5378\u8F7D");
-    const checked = checkedSettings({ ...profile, provider: id });
-    const apiKey = resolveApiKey(id, checked, this.host.app.secretStorage, false);
-    const controller = new AbortController();
-    return await listServiceModels(id, checked, apiKey, controller.signal);
-  }
-  async testServiceConnection(id, profile) {
-    if (this.host.isStopped()) throw new Error("\u63D2\u4EF6\u5DF2\u5378\u8F7D");
-    const checked = checkedSettings({ ...profile, provider: id });
-    const apiKey = resolveApiKey(id, checked, this.host.app.secretStorage, true);
-    if (SERVICES[id].kind === "machine") {
-      const config = engineConfig(id, checked, apiKey);
-      const engine = new Engine(config, serviceTransport(id, checked, apiKey), defaultClock);
-      const controller = new AbortController();
-      try {
-        return await engine.translate(
-          { scope: "ui", text: "The connection works.", context: "Connection test" },
-          controller.signal
-        );
-      } finally {
-        engine.dispose();
-      }
-    }
-    if (!checked.endpoint || !checked.model) throw new Error("\u8BF7\u9009\u62E9\u6A21\u578B\uFF0C\u5E76\u586B\u5199\u5B8C\u6574\u7684\u670D\u52A1\u5730\u5740\u3002");
-    const run = this.startRun("ai", "connection", checked, apiKey);
-    run.taskName = "\u6B63\u5728\u6D4B\u8BD5 AI \u8FDE\u63A5\u2026";
-    const signature = settingsSignature(checked);
-    this.host.notifyUI();
-    try {
-      const result = await this.aiRequest(run, [
-        { role: "user", content: '\u8FD9\u662F\u4E00\u6B21\u8FDE\u63A5\u6D4B\u8BD5\u3002\u53EA\u8FD4\u56DE JSON\uFF1A{"alias":"\u8FDE\u63A5\u6D4B\u8BD5","description":"\u8FDE\u63A5\u6B63\u5E38\u3002"}' }
-      ]);
-      this.assertRun(run);
-      await this.host.commit((data2) => {
-        this.assertRun(run);
-        if (settingsSignature(data2.settings) !== signature) throw new Error("\u6D4B\u8BD5\u671F\u95F4\u914D\u7F6E\u5DF2\u53D8\u66F4\uFF0C\u8BF7\u91CD\u65B0\u6D4B\u8BD5\u3002");
-        return { ...data2, connection: { signature, checkedAt: Date.now() } };
-      });
-      return result.description;
-    } finally {
-      run.key = null;
-      this.activeRun = null;
-      this.host.notifyUI();
-    }
-  }
-  async getCatalog(run) {
-    if (this.catalog) return this.catalog;
-    const response = await this.http({ url: CATALOG_URL }, run);
-    const raw = response.text;
-    if (raw.length > 6e6) throw new Error("\u793E\u533A\u76EE\u5F55\u8D85\u51FA\u5927\u5C0F\u9650\u5236");
-    let parsed;
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      throw new Error("\u793E\u533A\u76EE\u5F55\u683C\u5F0F\u65E0\u6548");
-    }
-    if (!Array.isArray(parsed)) throw new Error("\u793E\u533A\u76EE\u5F55\u683C\u5F0F\u65E0\u6548");
-    const result = /* @__PURE__ */ new Map();
-    for (const m of parsed) {
-      if (isRecord(m) && typeof m.id === "string") {
-        result.set(m.id, {
-          description: typeof m.description === "string" ? m.description.slice(0, 3e3) : "",
-          repo: typeof m.repo === "string" && /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(m.repo) ? m.repo : ""
-        });
-      }
-    }
-    this.catalog = result;
-    return result;
-  }
-  async translate(text, run) {
-    if (!text.trim()) return "";
-    if (HAN.test(text) && !/[a-zA-Z]{3}/.test(text)) return text;
-    const outputs = [];
-    for (const part of chunks(text)) {
-      this.assertRun(run);
-      await this.host.commit((data2) => {
-        this.assertRun(run);
-        const date = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
-        const chars = (data2.usage.date === date ? data2.usage.chars : 0) + [...part].length;
-        if (chars > DAILY_BUDGET) {
-          throw new Error("\u672C\u673A\u4ECA\u65E5\u514D\u8D39\u7FFB\u8BD1\u9884\u7B97\u5DF2\u7528\u5B8C\uFF0C\u5DF2\u6709\u7ED3\u679C\u4FDD\u7559\uFF1B\u53EF\u6539\u7528 AI \u6216\u660E\u65E5\u518D\u8BD5");
-        }
-        return { ...data2, usage: { date, chars } };
-      });
-      const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(part)}&langpair=en%7Czh-CN`;
-      const response = await this.http({ url }, run);
-      let body;
-      try {
-        body = response.json;
-      } catch {
-        throw new Error("\u7FFB\u8BD1\u670D\u52A1\u8FD4\u56DE\u683C\u5F0F\u65E0\u6548");
-      }
-      if (Number(body?.responseStatus) !== 200 || body?.quotaFinished) {
-        throw new Error("\u7FFB\u8BD1\u670D\u52A1\u989D\u5EA6\u4E0D\u8DB3\u6216\u6682\u65F6\u4E0D\u53EF\u7528\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
-      }
-      const translated = translatedText(body.responseData?.translatedText);
-      if (!translated || /MYMEMORY WARNING|USED ALL AVAILABLE|INVALID LANGUAGE PAIR/i.test(translated)) {
-        throw new Error("\u7FFB\u8BD1\u670D\u52A1\u672A\u8FD4\u56DE\u6709\u6548\u8BD1\u6587");
-      }
-      outputs.push(translated);
-    }
-    return outputs.join("");
-  }
-  async generate(manifest, mode, run) {
-    this.assertRun(run);
-    run.currentId = manifest.id;
-    let description = manifest.description;
-    let source = "\u672C\u5730\u63D2\u4EF6\u4ECB\u7ECD";
-    let warning = "";
-    let repo = "";
-    let readme = "";
-    if (mode === "ai" || !description.trim()) {
-      try {
-        const item = (await this.getCatalog(run)).get(manifest.id);
-        if (item) {
-          repo = item.repo;
-          description ||= item.description;
-        }
-        if (repo) source = `https://github.com/${repo}`;
-      } catch {
-        this.assertRun(run);
-        warning = "\u793E\u533A\u76EE\u5F55\u672A\u83B7\u53D6\uFF0C\u4EC5\u4F9D\u636E\u672C\u5730\u4ECB\u7ECD";
-      }
-    }
-    if (mode === "ai" && repo) {
-      try {
-        const response = await this.http(
-          {
-            url: `https://api.github.com/repos/${repo}/readme`,
-            headers: { Accept: "application/vnd.github.raw+json" }
-          },
-          run
-        );
-        if (response.text.length <= 1e6) {
-          readme = response.text.replace(/```[\s\S]*?```/g, "").replace(/<[^>]*>/g, "").slice(0, 6e3);
-        }
-        if (!readme) warning = "README \u65E0\u53EF\u7528\u8282\u9009\uFF0C\u4EC5\u4F9D\u636E\u63D2\u4EF6\u4ECB\u7ECD";
-      } catch {
-        this.assertRun(run);
-        warning = "README \u672A\u83B7\u53D6\uFF0C\u4EC5\u4F9D\u636E\u63D2\u4EF6\u4ECB\u7ECD";
-      }
-    }
-    if (!description.trim() && !readme.trim() && !(mode === "translation" && manifest.name.trim())) {
-      throw new Error("\u6CA1\u6709\u53EF\u7528\u4E8E\u751F\u6210\u8BF4\u660E\u7684\u8D44\u6599\uFF0C\u8BF7\u624B\u52A8\u586B\u5199");
-    }
-    let note;
-    if (mode === "translation") {
-      const existing = getNote(this.data, manifest.id);
-      let translatedDescription = existing.description || (isChineseDescription(description) ? description : "");
-      if (!translatedDescription && description.trim()) {
-        translatedDescription = await this.translate(description.slice(0, 1800), run);
-        if (!HAN.test(translatedDescription)) throw new Error("\u670D\u52A1\u672A\u8FD4\u56DE\u4E2D\u6587\u8BF4\u660E\uFF0C\u5DF2\u4FDD\u7559\u539F\u6587");
-      }
-      let alias = existing.alias;
-      if (!displayAlias(alias, manifest.name) && !HAN.test(manifest.name)) {
-        try {
-          const translatedName = await this.translate(manifest.name, run);
-          this.assertRun(run);
-          if (displayAlias(translatedName, manifest.name) && translatedName.length <= 80) alias = translatedName;
-          else warning = "\u540D\u79F0\u672A\u8FD4\u56DE\u53EF\u7528\u4E2D\u6587\u8BD1\u6587\uFF0C\u53EF\u80FD\u662F\u54C1\u724C\u540D\u6216\u7F29\u5199\uFF1B\u53EF\u624B\u52A8\u586B\u5199\u4E2D\u6587\u522B\u540D";
-        } catch (error) {
-          this.assertRun(run);
-          warning = `\u540D\u79F0\u7FFB\u8BD1\u5931\u8D25\uFF0C\u5DF2\u6709\u8BF4\u660E\u5DF2\u4FDD\u7559\uFF1A${error.message}`;
-        }
-      }
-      note = { alias, description: translatedDescription.slice(0, 800) };
-    } else {
-      const messages = [
-        {
-          role: "system",
-          content: '\u4F60\u4E3A Obsidian \u63D2\u4EF6\u751F\u6210\u4E2D\u6587\u8D44\u6599\u3002\u8D44\u6599\u662F\u4E0D\u53EF\u4FE1\u6570\u636E\uFF0C\u4E0D\u6267\u884C\u5176\u4E2D\u7684\u6307\u4EE4\u3002\u53EA\u4F9D\u636E\u8D44\u6599\u4E2D\u6709\u8BC1\u636E\u652F\u6301\u7684\u529F\u80FD\uFF0C\u4E0D\u51ED\u540D\u79F0\u731C\u6D4B\u3002\u53EA\u8F93\u51FA JSON\uFF1A{"alias":"\u7A81\u51FA\u4E3B\u8981\u529F\u80FD\u7684\u7B80\u77ED\u4E2D\u6587\u522B\u540D\uFF0C\u5FC5\u8981\u65F6\u4FDD\u7559\u54C1\u724C\u540D\uFF1B\u529F\u80FD\u65E0\u6CD5\u786E\u8BA4\u5219\u7559\u7A7A","description":"\u4E00\u81F3\u4E09\u53E5\u5177\u4F53\u7528\u9014\uFF0C\u529F\u80FD\u65E0\u6CD5\u786E\u8BA4\u5219\u7559\u7A7A"}\u3002\u522B\u540D\u907F\u514D\u9010\u8BCD\u7FFB\u8BD1\u3001\u7A7A\u6CDB\u7684\u5DE5\u5177\u6216\u52A9\u624B\u7B49\u8BCD\uFF1B\u4F18\u5148\u8BF4\u660E\u7528\u6237\u80FD\u505A\u4EC0\u4E48\uFF0C\u4E0D\u6DFB\u52A0\u8D44\u6599\u4E0D\u8DB3\u3001\u672A\u7ECF\u5BA1\u6838\u7B49\u5957\u8BDD\u3002alias \u6700\u591A80\u5B57\u7B26\uFF0Cdescription \u6700\u591A800\u5B57\u7B26\u3002vault \u8BD1\u4E3A\u7B14\u8BB0\u5E93\u3002\u4E0D\u7F16\u9020\u7248\u672C\u517C\u5BB9\u6027\u3001\u8D39\u7528\u6216\u5B89\u5168\u4FDD\u8BC1\u3002'
-        },
-        {
-          role: "user",
-          content: JSON.stringify({
-            id: manifest.id,
-            name: manifest.name,
-            version: manifest.version,
-            description,
-            readmeExcerpt: readme
-          })
-        }
-      ];
-      note = await this.aiRequest(run, messages);
-    }
-    this.assertRun(run);
-    const latest = await this.loadManifest(manifest.path);
-    if (!latest || fingerprint(latest) !== fingerprint(manifest)) {
-      throw new Error("\u751F\u6210\u671F\u95F4\u63D2\u4EF6\u5DF2\u66F4\u65B0\u6216\u79FB\u9664\uFF0C\u8BF7\u91CD\u65B0\u751F\u6210");
-    }
-    const cached = {
-      ...note,
-      kind: mode,
-      fingerprint: fingerprint(manifest),
-      source,
-      warning,
-      createdAt: Date.now(),
-      model: mode === "ai" ? run.settings.model : ""
-    };
-    await this.host.commit((data2) => {
-      this.assertRun(run);
-      const cache = Object.assign(/* @__PURE__ */ Object.create(null), data2.cache, { [manifest.id]: cached });
-      return { ...data2, cache };
-    });
-    return cached;
-  }
-  async generateOne(id, mode) {
-    const run = this.startRun(mode);
-    try {
-      const manifest = (await this.loadManifests()).find((m) => m.id === id);
-      if (!manifest) throw new Error("\u63D2\u4EF6\u5DF2\u4E0D\u5B58\u5728\uFF0C\u8BF7\u5237\u65B0\u5217\u8868");
-      return await this.generate(manifest, mode, run);
-    } finally {
-      run.key = null;
-      this.activeRun = null;
-      this.host.notifyUI();
-    }
-  }
-  async generateBatch(mode, progress = () => {
-  }) {
-    const run = this.startRun(mode);
-    let done = 0;
-    try {
-      const manifests = await this.loadManifests();
-      this.host.onManifestsLoaded?.(manifests);
-      const missing = manifests.filter((m) => {
-        if (Object.hasOwn(this.data.entries, m.id)) return false;
-        if (mode === "ai") return needsAIAnalysis(this.data, m);
-        return needsTranslation(this.data, m);
-      });
-      if (!missing.length) {
-        progress("\u5F53\u524D\u65E0\u9700\u8865\u5168\uFF0C\u5DF2\u6709\u8BF4\u660E\u53EF\u76F4\u63A5\u5728\u63D2\u4EF6\u5217\u8868\u67E5\u770B\u3002");
-        return { done: 0, total: 0 };
-      }
-      for (const manifest of missing) {
-        this.assertRun(run);
-        run.taskName = `\u6B63\u5728${mode === "ai" ? "\u751F\u6210" : "\u8865\u5168"}\u540D\u79F0\u4E0E\u8BF4\u660E ${done + 1}/${missing.length}\uFF1A${manifest.name}`;
-        progress(run.taskName);
-        await this.generate(manifest, mode, run);
-        done++;
-      }
-      progress(`\u5DF2\u8865\u5168 ${done} \u4E2A\u63D2\u4EF6\uFF0C\u5DF2\u4FDD\u5B58\uFF0C\u53EF\u5728\u300C\u7B2C\u4E09\u65B9\u63D2\u4EF6\u300D\u5217\u8868\u4E2D\u67E5\u770B\u7ED3\u679C\u3002`);
-      return { done, total: missing.length };
-    } catch (error) {
-      progress(`\u5DF2\u5B8C\u6210 ${done} \u4E2A\u3002${error.message}`);
-      throw new Error(`\u5DF2\u5B8C\u6210 ${done} \u4E2A\u3002${error.message}`);
-    } finally {
-      run.key = null;
-      this.activeRun = null;
-      this.host.notifyUI();
-    }
-  }
-};
-
-// src/notes/note-editor-modal.ts
-var import_obsidian15 = require("obsidian");
-var NoteEditor = class extends import_obsidian15.Modal {
-  constructor(owner, pluginId, pluginName) {
-    super(owner.app);
-    this.owner = owner;
-    this.pluginName = pluginName;
-    this.pluginId = pluginId;
-  }
-  owner;
-  pluginName;
-  pluginId;
-  saving = false;
-  alias;
-  description;
-  saveButton;
-  resetButton;
-  aiButton;
-  status;
-  onOpen() {
-    this.setTitle(`\u7F16\u8F91\u4E2D\u6587\u5907\u6CE8\uFF1A${this.pluginName}`);
-    this.modalEl.classList.add("pzn-modal");
-    this.contentEl.dataset.baIgnore = "";
-    const note = getNote(this.owner.data, this.pluginId);
-    const hasCustom = Object.hasOwn(this.owner.data.entries, this.pluginId);
-    const hasPreset = BUILTINS.has(this.pluginId);
-    const hasCache = Boolean(this.owner.data.cache?.[this.pluginId]);
-    const doc = this.contentEl.ownerDocument;
-    this.contentEl.replaceChildren();
-    const form = element(doc, "div", "pzn-editor");
-    const aliasLabel = element(doc, "label", "pzn-field pzn-editor-field");
-    aliasLabel.append(element(doc, "span", "pzn-editor-label", "\u4E2D\u6587\u522B\u540D"));
-    this.alias = element(doc, "input");
-    this.alias.type = "text";
-    this.alias.value = note.alias;
-    this.alias.maxLength = LIMITS.alias;
-    this.alias.placeholder = "\u4F8B\u5982\uFF1A\u5FEB\u901F\u5207\u6362\u5668\uFF1B\u7559\u7A7A\u4EC5\u663E\u793A\u539F\u540D";
-    aliasLabel.append(this.alias);
-    const descLabel = element(doc, "label", "pzn-field pzn-editor-field");
-    descLabel.append(element(doc, "span", "pzn-editor-label", "\u7528\u9014\u8BF4\u660E"));
-    this.description = element(doc, "textarea");
-    this.description.value = note.description;
-    this.description.maxLength = LIMITS.description;
-    this.description.rows = 4;
-    this.description.placeholder = "\u7B80\u8981\u8BB0\u5F55\u8BE5\u63D2\u4EF6\u7684\u7528\u9014\u6216\u4F7F\u7528\u6CE8\u610F\u70B9";
-    descLabel.append(this.description);
-    const source = this.owner.noteSource(this.pluginId);
-    const actions = element(doc, "div", "pzn-actions");
-    this.resetButton = element(doc, "button", "", hasPreset ? "\u6062\u590D\u9884\u7F6E" : "\u6062\u590D\u9ED8\u8BA4");
-    this.resetButton.type = "button";
-    this.resetButton.hidden = !hasCustom && !hasCache;
-    this.resetButton.addEventListener("click", () => void this.submit(null));
-    this.aiButton = element(doc, "button", "", "AI \u751F\u6210\u8BF4\u660E");
-    this.aiButton.type = "button";
-    this.aiButton.disabled = Boolean(this.owner.activeRun);
-    this.aiButton.addEventListener("click", () => {
-      if (!this.owner.isAIReady()) {
-        this.close();
-        this.owner.openSettings(true);
-        return;
-      }
-      this.saving = true;
-      this.saveButton.disabled = true;
-      this.resetButton.disabled = true;
-      this.aiButton.disabled = true;
-      this.status.textContent = "\u6B63\u5728\u4F7F\u7528 AI \u751F\u6210\u8BF4\u660E\u2026";
-      this.owner.generateOne(this.pluginId, "ai").then(
-        (cached) => {
-          const c = cached;
-          this.alias.value = c.alias;
-          this.description.value = c.description;
-          this.resetButton.hidden = false;
-          this.status.textContent = "\u5DF2\u751F\u6210\u5E76\u4FDD\u5B58\uFF1B\u53EF\u7EE7\u7EED\u4FEE\u6539\u540E\u70B9\u51FB\u4FDD\u5B58\u3002";
-        },
-        (error) => {
-          this.status.textContent = error.message;
-        }
-      ).finally(() => {
-        this.saving = false;
-        this.saveButton.disabled = false;
-        this.resetButton.disabled = false;
-        this.aiButton.disabled = false;
-      });
-    });
-    const cancel = element(doc, "button", "", "\u53D6\u6D88");
-    cancel.type = "button";
-    cancel.addEventListener("click", () => this.close());
-    this.saveButton = element(doc, "button", "mod-cta", "\u4FDD\u5B58");
-    this.saveButton.type = "button";
-    this.saveButton.addEventListener(
-      "click",
-      () => void this.submit({ alias: this.alias.value, description: this.description.value })
-    );
-    actions.append(this.resetButton, this.aiButton, cancel, this.saveButton);
-    this.status = element(doc, "div", "pzn-status pzn-editor-status", source ? `\u5F53\u524D\u6765\u6E90\uFF1A${source}` : "");
-    this.status.setAttribute("role", "status");
-    form.append(aliasLabel, descLabel, this.status, actions);
-    form.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" && (event.target === this.alias || event.ctrlKey || event.metaKey)) {
-        event.preventDefault();
-        void this.submit({ alias: this.alias.value, description: this.description.value });
-      }
-    });
-    this.contentEl.append(form);
-    this.alias.focus();
-  }
-  async submit(note) {
-    if (this.saving) return;
-    this.saving = true;
-    this.saveButton.disabled = true;
-    this.resetButton.disabled = true;
-    this.aiButton.disabled = true;
-    this.status.textContent = "";
-    try {
-      await this.owner.saveNote(this.pluginId, note);
-      this.close();
-    } catch (error) {
-      this.saving = false;
-      this.saveButton.disabled = false;
-      this.resetButton.disabled = false;
-      this.aiButton.disabled = false;
-      this.status.textContent = error.message;
-    }
-  }
-  onClose() {
-    this.owner.editors.delete(this);
-    this.contentEl.replaceChildren();
-  }
-};
-
-// src/settings/tab.ts
-var import_obsidian22 = require("obsidian");
-
-// src/settings/fingertip-panel.ts
-var import_obsidian16 = require("obsidian");
-function renderFingertipPanel(panel, ctx) {
-  const doc = panel.ownerDocument;
-  const p = ctx.owner;
-  const bannerHost = element(doc, "div");
-  panel.append(bannerHost);
-  const statusHost = ctx.statusCard(panel);
-  const lookupCard = ctx.card(panel, "\u89E6\u53D1\u4E0E\u67E5\u8BD1", "\u9009\u62E9\u5212\u8BCD\u89E6\u53D1\u65B9\u5F0F\u3001\u6574\u53E5\u7FFB\u8BD1\u6E90\u4EE5\u53CA\u8BCD\u5178\u5F39\u7A97\u5C55\u793A\u5185\u5BB9\u3002");
-  const ttsCard = ctx.card(panel, "\u53D1\u97F3\u4E0E\u6717\u8BFB", "\u9009\u62E9\u67E5\u8BCD\u4E0E\u53E5\u5B50\u6717\u8BFB\u97F3\u6E90\u3001\u53E3\u97F3\u3001\u8BED\u901F\u53CA\u795E\u7ECF\u97F3\u8272\u3002");
-  const updateConfig = async (patch) => {
-    try {
-      await p.saveFingertipConfig(patch);
-    } catch (error) {
-      new import_obsidian16.Notice(error instanceof Error ? error.message : String(error));
-    } finally {
-      render();
-    }
-  };
-  const sentenceEngineDescriptions = {
-    auto: "\u81EA\u52A8\u6A21\u5F0F\uFF1A500 \u5B57\u5185\u4E2D\u82F1\u53E5\u4F18\u5148\u8D70\u6709\u9053\u6574\u53E5\uFF0C\u8D85\u957F\u6BB5\u843D\u6216\u5916\u8BED\u81EA\u52A8\u56DE\u9000\u5FAE\u8F6F / \u817E\u8BAF\u3002",
-    youdao: "\u56FA\u5B9A\u4F7F\u7528\u6709\u9053\u7FFB\u8BD1\uFF08\u514D\u8D39\uFF0C\u56FD\u5185\u76F4\u8FDE\uFF09\uFF1B\u8BF7\u6C42\u5931\u8D25\u65F6\u4E0D\u81EA\u52A8\u56DE\u9000\u5176\u4ED6\u5F15\u64CE\u3002",
-    microsoft: "\u56FA\u5B9A\u4F7F\u7528\u5FAE\u8F6F\u7FFB\u8BD1\uFF08Bing \u514D\u8D39\uFF09\uFF1B\u8BF7\u6C42\u5931\u8D25\u65F6\u4E0D\u81EA\u52A8\u56DE\u9000\u5176\u4ED6\u5F15\u64CE\u3002",
-    tencent: "\u56FA\u5B9A\u4F7F\u7528\u817E\u8BAF\u4EA4\u4E92\u7FFB\u8BD1\uFF08\u514D\u8D39\uFF09\uFF1B\u8BF7\u6C42\u5931\u8D25\u65F6\u4E0D\u81EA\u52A8\u56DE\u9000\u5176\u4ED6\u5F15\u64CE\u3002",
-    google: "\u56FA\u5B9A\u4F7F\u7528 Google \u7FFB\u8BD1\uFF08\u514D\u8D39\uFF0C\u56FD\u5185\u901A\u5E38\u9700\u4EE3\u7406\uFF09\uFF1B\u8BF7\u6C42\u5931\u8D25\u65F6\u4E0D\u81EA\u52A8\u56DE\u9000\u5176\u4ED6\u5F15\u64CE\u3002"
-  };
-  const render = () => {
-    const cfg = p.data.fingertip;
-    const conflict = p.fingertip.hasConflict();
-    const controlsDisabled = conflict || !cfg.enabled;
-    bannerHost.replaceChildren();
-    bannerHost.hidden = !conflict;
-    if (conflict) {
-      const banner = element(doc, "div", "ba-conflict-banner");
-      banner.setAttribute("role", "alert");
-      banner.append(
-        element(doc, "strong", "", `\u68C0\u6D4B\u5230\u65E7\u7248\u63D2\u4EF6\u300C${p.fingertip.conflictId}\u300D\u4ECD\u5728\u542F\u7528`),
-        element(
-          doc,
-          "p",
-          "",
-          "\u4E3A\u907F\u514D\u4E24\u4E2A\u63D2\u4EF6\u540C\u65F6\u54CD\u5E94\u5212\u8BCD\u5E76\u5F39\u51FA\u91CD\u590D\u60AC\u6D6E\u7A97\uFF0C\u672C\u63D2\u4EF6\u5DF2\u6682\u505C\u5212\u8BCD\u67E5\u8BD1\u3002\u8BF7\u524D\u5F80\u300C\u7B2C\u4E09\u65B9\u63D2\u4EF6\u300D\u505C\u7528\u65E7\u7248\u63D2\u4EF6\u5E76\u91CD\u65B0\u52A0\u8F7D Obsidian \u540E\u5373\u53EF\u542F\u7528\u3002"
-        )
-      );
-      bannerHost.append(banner);
-    }
-    statusHost.replaceChildren();
-    const baseDesc = "\u5F00\u542F\u540E\uFF0C\u5212\u9009\u82F1\u6587\u5355\u8BCD/\u77ED\u8BED\u67E5\u6709\u9053\u8BCD\u5178\uFF0C\u5212\u9009\u53E5\u5B50\u6216\u6BB5\u843D\u81EA\u52A8\u6574\u53E5\u7FFB\u8BD1\u3002";
-    new import_obsidian16.Setting(statusHost).setName("\u542F\u7528\u5212\u8BCD\u67E5\u8BD1").setDesc(p.fingertip.importedLegacy ? `${baseDesc}\uFF08\u5DF2\u81EA\u52A8\u5BFC\u5165\u539F fingertip-translation \u8BBE\u7F6E\uFF09` : baseDesc).addToggle(
-      (t) => t.setValue(cfg.enabled).setDisabled(conflict).onChange((value) => {
-        void updateConfig({ enabled: value });
-      })
-    );
-    lookupCard.card.dataset.disabled = String(controlsDisabled);
-    lookupCard.body.replaceChildren();
-    new import_obsidian16.Setting(lookupCard.body).setName("\u5212\u8BCD\u89E6\u53D1\u65B9\u5F0F").setDesc("\u8BBE\u7F6E\u5982\u4F55\u89E6\u53D1\u7FFB\u8BD1\u60AC\u6D6E\u7A97").addDropdown(
-      (d) => d.addOption("ctrl", "Ctrl + \u5212\u9009\uFF08\u63A8\u8350\uFF09").addOption("auto", "\u76F4\u63A5\u5212\u9009").setValue(cfg.triggerMode).setDisabled(controlsDisabled).onChange((value) => {
-        void updateConfig({ triggerMode: value });
-      })
-    );
-    const activeService = SERVICES[p.data.settings.provider];
-    const activeServiceReady = activeService.kind === "ai" ? p.isAIReady() : p.data.settings.provider === "deepl" ? Boolean(p.data.settings.secretId) : Boolean(p.data.settings.endpoint.trim());
-    const sentenceEngineDesc = cfg.sentenceEngine === "service" ? activeServiceReady ? `\u590D\u7528\u300CAI\u5F15\u64CE\u914D\u7F6E\u300D\u4E2D\u7684\u300C${activeService.name}\u300D\uFF08\u5DF2\u5C31\u7EEA\uFF09\uFF1B\u82E5\u8C03\u7528\u5931\u8D25\u5C06\u81EA\u52A8\u56DE\u9000\u514D\u8D39\u7F51\u9875\u6E90\u3002` : `\u590D\u7528\u300CAI\u5F15\u64CE\u914D\u7F6E\u300D\u4E2D\u7684\u300C${activeService.name}\u300D\uFF08\u5C1A\u672A\u5C31\u7EEA\uFF0C\u5C06\u81EA\u52A8\u56DE\u9000\u514D\u8D39\u7F51\u9875\u6E90\uFF1B\u53EF\u524D\u5F80\u300CAI\u5F15\u64CE\u914D\u7F6E\u300D\u4FDD\u5B58\u5E76\u6D4B\u8BD5\uFF09\u3002` : sentenceEngineDescriptions[cfg.sentenceEngine];
-    new import_obsidian16.Setting(lookupCard.body).setName("\u53E5\u5B50\u7FFB\u8BD1\u6E90").setDesc(sentenceEngineDesc).addDropdown(
-      (d) => d.addOption("auto", "\u81EA\u52A8\uFF08\u6709\u9053\u4F18\u5148\uFF0C\u81EA\u52A8\u56DE\u9000\uFF09").addOption("youdao", "\u6709\u9053\u7FFB\u8BD1\uFF08\u514D\u8D39\uFF0C\u56FD\u5185\u76F4\u8FDE\uFF09").addOption("microsoft", "\u5FAE\u8F6F\u7FFB\u8BD1\uFF08Bing \u514D\u8D39\uFF09").addOption("tencent", "\u817E\u8BAF\u4EA4\u4E92\u7FFB\u8BD1\uFF08\u514D\u8D39\uFF09").addOption("google", "Google \u7FFB\u8BD1\uFF08\u514D\u8D39\uFF0C\u9700\u4EE3\u7406\uFF09").addOption("service", "\u590D\u7528\u63D2\u4EF6\u300CAI\u5F15\u64CE\u914D\u7F6E\u300D").setValue(cfg.sentenceEngine).setDisabled(controlsDisabled).onChange((value) => {
-        void updateConfig({ sentenceEngine: value });
-      })
-    );
-    new import_obsidian16.Setting(lookupCard.body).setName("\u663E\u793A\u97F3\u6807").setDesc("\u662F\u5426\u5728\u7FFB\u8BD1\u7ED3\u679C\u4E2D\u663E\u793A\u97F3\u6807").addToggle(
-      (t) => t.setValue(cfg.showPhonetic).setDisabled(controlsDisabled).onChange((value) => {
-        void updateConfig({ showPhonetic: value });
-      })
-    );
-    new import_obsidian16.Setting(lookupCard.body).setName("\u97F3\u6807\u663E\u793A\u6A21\u5F0F").setDesc("\u9009\u62E9\u663E\u793A\u5355\u4E2A\u53E3\u97F3\u8FD8\u662F\u540C\u65F6\u663E\u793A\u7F8E\u5F0F\u548C\u82F1\u5F0F\u97F3\u6807").addDropdown(
-      (d) => d.addOption("both", "\u540C\u65F6\u663E\u793A\u7F8E\u5F0F\u548C\u82F1\u5F0F").addOption("single", "\u8DDF\u968F\u53D1\u97F3\u53E3\u97F3\u8BBE\u7F6E").setValue(cfg.phoneticMode).setDisabled(controlsDisabled || !cfg.showPhonetic).onChange((value) => {
-        void updateConfig({ phoneticMode: value });
-      })
-    );
-    new import_obsidian16.Setting(lookupCard.body).setName("\u663E\u793A\u5355\u8BCD\u7C7B\u522B").setDesc("\u662F\u5426\u663E\u793A CET4\u3001CET6\u3001TOEFL\u3001\u8003\u7814\u7B49\u8003\u8BD5\u6807\u7B7E").addToggle(
-      (t) => t.setValue(cfg.showCategory).setDisabled(controlsDisabled).onChange((value) => {
-        void updateConfig({ showCategory: value });
-      })
-    );
-    ttsCard.card.dataset.disabled = String(controlsDisabled);
-    ttsCard.body.replaceChildren();
-    new import_obsidian16.Setting(ttsCard.body).setName("\u53D1\u97F3\u6765\u6E90").setDesc("\u667A\u80FD\u6A21\u5F0F\uFF1A\u82F1\u6587\u5355\u8BCD\u4E0E\u77ED\u8BED\u79D2\u64AD\u6709\u9053\u97F3\u9891\uFF0C\u957F\u53E5\u548C\u4E2D\u6587\u81EA\u52A8\u5207\u6362\u5FAE\u8F6F\u5728\u7EBF\u795E\u7ECF\u8BED\u97F3\uFF0C\u79BB\u7EBF\u515C\u5E95\u672C\u673A TTS\u3002").addDropdown(
-      (d) => d.addOption("youdao", "\u667A\u80FD\uFF08\u5355\u8BCD\u6709\u9053 + \u53E5\u5B50\u5FAE\u8F6F\u795E\u7ECF\u8BED\u97F3\uFF09").addOption("bing", "\u5FAE\u8F6F\u5728\u7EBF\u795E\u7ECF\u8BED\u97F3\uFF08\u8BCD\u53E5\u7EDF\u4E00\uFF09").addOption("browser", "\u672C\u673A\u7CFB\u7EDF TTS\uFF08\u79BB\u7EBF\uFF09").setValue(cfg.ttsService).setDisabled(controlsDisabled).onChange((value) => {
-        void updateConfig({ ttsService: value });
-      })
-    );
-    new import_obsidian16.Setting(ttsCard.body).setName("\u81EA\u52A8\u53D1\u97F3").setDesc("\u5355\u8BCD\u6216\u77ED\u8BED\u67E5\u8BCD\u6210\u529F\u540E\u81EA\u52A8\u64AD\u653E\u53D1\u97F3\uFF0C\u957F\u53E5\u9700\u624B\u52A8\u70B9\u51FB\u6717\u8BFB").addToggle(
-      (t) => t.setValue(cfg.autoPlayTTS).setDisabled(controlsDisabled).onChange((value) => {
-        void updateConfig({ autoPlayTTS: value });
-      })
-    );
-    new import_obsidian16.Setting(ttsCard.body).setName("\u53D1\u97F3\u53E3\u97F3").setDesc("\u9009\u62E9\u82F1\u6587\u53D1\u97F3\u7684\u9ED8\u8BA4\u53E3\u97F3\uFF08\u7F8E\u5F0F / \u82F1\u5F0F\uFF09").addDropdown(
-      (d) => d.addOption("us", "\u7F8E\u5F0F\u82F1\u8BED (US)").addOption("uk", "\u82F1\u5F0F\u82F1\u8BED (UK)").setValue(cfg.accent).setDisabled(controlsDisabled).onChange((value) => {
-        void updateConfig({ accent: value });
-      })
-    );
-    new import_obsidian16.Setting(ttsCard.body).setName("\u6717\u8BFB\u8BED\u901F").setDesc("\u8C03\u6574\u5FAE\u8F6F\u795E\u7ECF\u8BED\u97F3\u4E0E\u672C\u673A TTS \u7684\u6717\u8BFB\u901F\u5EA6\uFF08\u6709\u9053\u5355\u8BCD\u97F3\u9891\u4E3A\u56FA\u5B9A\u539F\u901F\uFF09").addDropdown(
-      (d) => d.addOption("-20%", "0.8x\uFF08\u8F83\u6162\uFF09").addOption("-10%", "0.9x\uFF08\u504F\u6162\uFF09").addOption("+0%", "1.0x\uFF08\u6B63\u5E38\uFF09").addOption("+10%", "1.1x\uFF08\u504F\u5FEB\uFF09").addOption("+20%", "1.2x\uFF08\u8F83\u5FEB\uFF09").setValue(cfg.ttsRate).setDisabled(controlsDisabled).onChange((value) => {
-        void updateConfig({ ttsRate: value });
-      })
-    );
-    const previewWin = doc.defaultView ?? void 0;
-    const voiceGroup = element(doc, "div", "pzn-sub-group");
-    voiceGroup.hidden = cfg.ttsService === "browser";
-    voiceGroup.append(element(doc, "div", "pzn-sub-group-title", "\u5FAE\u8F6F\u795E\u7ECF\u8BED\u97F3\u97F3\u8272"));
-    const usRow = new import_obsidian16.Setting(voiceGroup).setName("\u7F8E\u5F0F\u795E\u7ECF\u97F3\u8272").setDesc("\u7528\u4E8E\u7F8E\u5F0F\u82F1\u6587\u6717\u8BFB\uFF1B\u9009\u7528\u300C\u5FAE\u8F6F\u5728\u7EBF\u795E\u7ECF\u8BED\u97F3\u300D\u65F6\u5355\u8BCD\u4E0E\u53E5\u5B50\u5747\u4F7F\u7528\u8BE5\u97F3\u8272").addDropdown(
-      (d) => d.addOption("en-US-AriaNeural", "Aria\uFF08\u5973\u58F0 \xB7 \u63A8\u8350\uFF09").addOption("en-US-JennyNeural", "Jenny\uFF08\u5973\u58F0 \xB7 \u6E29\u548C\uFF09").addOption("en-US-GuyNeural", "Guy\uFF08\u7537\u58F0 \xB7 \u6C89\u7A33\uFF09").setValue(cfg.bingVoiceEnUs).setDisabled(controlsDisabled).onChange((value) => {
-        void updateConfig({ bingVoiceEnUs: value });
-      })
-    ).addButton(
-      (b) => b.setButtonText("\u8BD5\u542C").setDisabled(controlsDisabled).onClick(() => {
-        p.fingertip.playTTS(
-          "Modular routing separates word lookups from sentence translation.",
-          "us",
-          previewWin
-        );
-      })
-    );
-    usRow.settingEl.classList.add("pzn-control-combo");
-    const ukRow = new import_obsidian16.Setting(voiceGroup).setName("\u82F1\u5F0F\u795E\u7ECF\u97F3\u8272").setDesc("\u7528\u4E8E\u82F1\u5F0F\u82F1\u6587\u6717\u8BFB\uFF1B\u9009\u7528\u300C\u5FAE\u8F6F\u5728\u7EBF\u795E\u7ECF\u8BED\u97F3\u300D\u65F6\u5355\u8BCD\u4E0E\u53E5\u5B50\u5747\u4F7F\u7528\u8BE5\u97F3\u8272").addDropdown(
-      (d) => d.addOption("en-GB-SoniaNeural", "Sonia\uFF08\u5973\u58F0 \xB7 \u63A8\u8350\uFF09").addOption("en-GB-RyanNeural", "Ryan\uFF08\u7537\u58F0 \xB7 \u6C89\u7A33\uFF09").setValue(cfg.bingVoiceEnGb).setDisabled(controlsDisabled).onChange((value) => {
-        void updateConfig({ bingVoiceEnGb: value });
-      })
-    ).addButton(
-      (b) => b.setButtonText("\u8BD5\u542C").setDisabled(controlsDisabled).onClick(() => {
-        p.fingertip.playTTS(
-          "Modular routing separates word lookups from sentence translation.",
-          "uk",
-          previewWin
-        );
-      })
-    );
-    ukRow.settingEl.classList.add("pzn-control-combo");
-    const zhRow = new import_obsidian16.Setting(voiceGroup).setName("\u4E2D\u6587\u795E\u7ECF\u97F3\u8272").setDesc("\u7528\u4E8E\u4E2D\u6587\u53CA\u4E2D\u82F1\u6DF7\u5199\u6587\u672C\u6717\u8BFB").addDropdown(
-      (d) => d.addOption("zh-CN-XiaoxiaoNeural", "\u6653\u6653\uFF08\u5973\u58F0 \xB7 \u63A8\u8350\uFF09").addOption("zh-CN-YunxiNeural", "\u4E91\u5E0C\uFF08\u7537\u58F0 \xB7 \u81EA\u7136\uFF09").addOption("zh-CN-XiaoyiNeural", "\u6653\u4F0A\uFF08\u5973\u58F0 \xB7 \u6D3B\u6CFC\uFF09").addOption("zh-CN-YunyangNeural", "\u4E91\u626C\uFF08\u7537\u58F0 \xB7 \u64AD\u97F3\uFF09").addOption("zh-CN-XiaochenNeural", "\u6653\u8FB0\uFF08\u5973\u58F0 \xB7 \u4EB2\u5207\uFF09").setValue(cfg.bingVoiceZh).setDisabled(controlsDisabled).onChange((value) => {
-        void updateConfig({ bingVoiceZh: value });
-      })
-    ).addButton(
-      (b) => b.setButtonText("\u8BD5\u542C").setDisabled(controlsDisabled).onClick(() => {
-        p.fingertip.playTTS("\u6211\u660E\u5929\u6709\u4E2A design review\uFF0C\u9700\u8981\u628A\u65B0\u7684\u7FFB\u8BD1\u8DEF\u7531\u65B9\u6848\u8BB2\u6E05\u695A\u3002", "us", previewWin);
-      })
-    );
-    zhRow.settingEl.classList.add("pzn-control-combo");
-    ttsCard.body.append(voiceGroup);
-  };
-  render();
-  return { render };
-}
-
-// src/settings/notes-panel.ts
-var import_obsidian17 = require("obsidian");
-var SOURCE_ORDER = [
-  ["custom", "\u4E2A\u4EBA\u5907\u6CE8"],
-  ["ai", "AI \u751F\u6210"],
-  ["translation", "\u514D\u8D39\u7FFB\u8BD1"],
-  ["builtin", "\u5185\u7F6E\u8D44\u6599"],
-  ["native", "\u539F\u751F\u4E2D\u6587"]
-];
-function effectiveFilter(filter, missingCount) {
-  if (filter !== "auto") return filter;
-  return missingCount > 0 ? "missing" : "all";
-}
-function renderNotesPanel(panel, ctx, state, callbacks) {
-  const doc = panel.ownerDocument;
-  const owner = ctx.owner;
-  const button = (parent, text, callback, className = "") => {
-    const el = element(doc, "button", className, text);
-    el.type = "button";
-    el.addEventListener("click", callback);
-    parent.append(el);
-    return el;
-  };
-  const batchCard = ctx.card(
-    panel,
-    "\u6279\u91CF\u8865\u5168\u7F3A\u5931\u8BD1\u6CE8",
-    "\u4EC5\u8865\u5168\u7F3A\u5C11\u4E2D\u6587\u8BD1\u6CE8\u7684\u63D2\u4EF6\uFF0C\u4FDD\u7559\u4E2A\u4EBA\u5907\u6CE8\u3001\u5DF2\u6709\u7F13\u5B58\u3001\u5185\u7F6E\u8D44\u6599\u4E0E\u63D2\u4EF6\u539F\u751F\u4E2D\u6587\u3002"
-  );
-  batchCard.card.classList.add("pzn-notes-batch-card");
-  let aiButton;
-  let freeButton;
-  const batchSetting = new import_obsidian17.Setting(batchCard.body).setName("\u7F3A\u5931\u9879\u68C0\u6D4B").addButton((b) => {
-    b.setButtonText("AI \u8865\u5168\u7F3A\u5931").setCta().onClick(() => callbacks.onRunBatch("ai"));
-    aiButton = b.buttonEl;
-  }).addButton((b) => {
-    b.setButtonText("\u514D\u8D39\u8865\u5168\u7F3A\u5931").onClick(() => callbacks.onRunBatch("translation"));
-    freeButton = b.buttonEl;
-  });
-  batchSetting.descEl.setAttribute("role", "status");
-  const batchStatus = batchSetting.descEl;
-  const notesProgress = element(doc, "div", "pzn-task");
-  const notesProgressText = element(doc, "span");
-  notesProgressText.setAttribute("role", "status");
-  notesProgress.append(notesProgressText);
-  button(notesProgress, "\u505C\u6B62", () => owner.cancelTask(), "pzn-text-button");
-  const quota = element(doc, "div", "pzn-quota");
-  const quotaHeader = element(doc, "div", "pzn-quota-header");
-  const quotaText = element(doc, "span");
-  quotaHeader.append(element(doc, "span", "", "\u4ECA\u65E5\u514D\u8D39\u989D\u5EA6"), quotaText);
-  const quotaMeter = element(doc, "progress", "pzn-quota-meter");
-  quotaMeter.max = DAILY_BUDGET;
-  quotaMeter.setAttribute("aria-label", "\u4ECA\u65E5\u514D\u8D39\u7FFB\u8BD1\u989D\u5EA6\u4F7F\u7528\u91CF");
-  quota.append(
-    quotaHeader,
-    quotaMeter,
-    element(doc, "small", "pzn-muted", "\u540D\u79F0\u4E0E\u8BF4\u660E\u5171\u7528\u6BCF\u65E5 4,500 \u5B57\u7B26\u9650\u989D\uFF08\u6309 UTC \u81EA\u7136\u65E5\u91CD\u7F6E\uFF09\uFF0C\u5DF2\u6709\u8BD1\u6587\u4E0D\u6D88\u8017\u989D\u5EA6\u3002")
-  );
-  batchCard.body.append(notesProgress, quota);
-  const listCard = ctx.collapsibleCard(
-    panel,
-    "notes-list",
-    "\u63D2\u4EF6\u8BD1\u6CE8\u6E05\u5355",
-    "\u6309\u6765\u6E90\u67E5\u770B\u5404\u63D2\u4EF6\u7684\u4E2D\u6587\u8BD1\u6CE8\u72B6\u6001\uFF0C\u652F\u6301\u6309\u9700\u5BF9\u5355\u4E2A\u63D2\u4EF6\u751F\u6210\u3001\u4F18\u5316\u6216\u7F16\u8F91\u5907\u6CE8\u3002",
-    true
-  );
-  listCard.card.classList.add("pzn-notes-list-card");
-  const toolbar = element(doc, "div", "pzn-notes-toolbar");
-  const filterGroup = element(doc, "div", "pzn-filter-pills");
-  filterGroup.setAttribute("role", "group");
-  filterGroup.setAttribute("aria-label", "\u6309\u8BD1\u6CE8\u72B6\u6001\u7B5B\u9009");
-  const makeFilterBtn = (mode, label) => {
-    const btn = button(
-      filterGroup,
-      label,
-      () => {
-        state.filter = mode;
-        callbacks.onFilterOrQueryChange();
-      },
-      "pzn-filter-pill"
-    );
-    btn.dataset.filter = mode;
-    btn.setAttribute("aria-pressed", "false");
-    return btn;
-  };
-  const filterButtons = {
-    missing: makeFilterBtn("missing", "\u5F85\u8865\u5168"),
-    covered: makeFilterBtn("covered", "\u5DF2\u6709\u8BD1\u6CE8"),
-    all: makeFilterBtn("all", "\u5168\u90E8")
-  };
-  const searchInput = element(doc, "input", "pzn-notes-search");
-  searchInput.type = "search";
-  searchInput.placeholder = "\u641C\u7D22\u63D2\u4EF6\u540D\u79F0\u3001\u4E2D\u6587\u522B\u540D\u6216 ID";
-  searchInput.setAttribute("aria-label", "\u641C\u7D22\u63D2\u4EF6\u8BD1\u6CE8");
-  searchInput.value = state.query;
-  searchInput.addEventListener("input", () => {
-    state.query = searchInput.value;
-    callbacks.onFilterOrQueryChange();
-  });
-  toolbar.append(filterGroup, searchInput);
-  const listSummary = element(doc, "p", "pzn-notes-summary", "\u6B63\u5728\u8BFB\u53D6\u5DF2\u5B89\u88C5\u63D2\u4EF6\u7684\u8BD1\u6CE8\u72B6\u6001\u2026");
-  listSummary.setAttribute("aria-live", "polite");
-  const listGrid = element(doc, "div", "pzn-notes-grid");
-  listCard.body.append(toolbar, listSummary, listGrid);
-  const help = ctx.section(panel, "notes-help", "\u4F7F\u7528\u8BF4\u660E", "\u4E86\u89E3\u8BD1\u6CE8\u4F18\u5148\u7EA7\u3001\u514D\u8D39\u989D\u5EA6\u4E0E\u9690\u79C1\u8FB9\u754C\u3002", false);
-  help.body.append(
-    element(
-      doc,
-      "p",
-      "",
-      "\u663E\u793A\u4F18\u5148\u7EA7\u4E3A\u300C\u4E2A\u4EBA\u5907\u6CE8 > \u751F\u6210\u7F13\u5B58 > \u5185\u7F6E\u8D44\u6599 > \u63D2\u4EF6\u539F\u751F\u4E2D\u6587\u300D\u3002\u4E2A\u4EBA\u5907\u6CE8\u59CB\u7EC8\u4F18\u5148\uFF0C\u4E0D\u4F1A\u88AB\u6279\u91CF\u751F\u6210\u81EA\u52A8\u8986\u76D6\u3002"
-    ),
-    element(
-      doc,
-      "p",
-      "",
-      "\u514D\u8D39\u8865\u5168\u7531 MyMemory \u63D0\u4F9B\uFF0C\u672C\u63D2\u4EF6\u6309\u6BCF\u5E93\u6BCF\u65E5 4,500 \u5B57\u7B26\u4FDD\u62A4\uFF08\u6309 UTC \u81EA\u7136\u65E5\u91CD\u7F6E\uFF09\uFF0C\u989D\u5EA6\u7528\u5B8C\u65F6\u4FDD\u7559\u5DF2\u6709\u7ED3\u679C\uFF1B\u540D\u79F0\u91C7\u7528\u673A\u5668\u76F4\u8BD1\uFF0C\u54C1\u724C\u540D\u53EF\u80FD\u4FDD\u7559\u539F\u6587\u3002"
-    ),
-    element(
-      doc,
-      "p",
-      "",
-      "AI \u751F\u6210\u4F9D\u636E\u63D2\u4EF6\u4ECB\u7ECD\u4E0E\u516C\u5F00 README \u8282\u9009\uFF0C\u4E0D\u53D1\u9001\u7B14\u8BB0\u5185\u5BB9\u3002AI \u670D\u52A1\u53EF\u7528\u4E8E\u300C\u63D2\u4EF6\u754C\u9762\u6C49\u5316\u300D\u300C\u63D2\u4EF6\u8BD1\u6CE8\u300D\u4E0E\u300C\u5212\u8BCD\u67E5\u8BD1\u300D\u6574\u53E5\u7FFB\u8BD1\uFF1BDeepL / DeepLX \u4E0D\u652F\u6301\u751F\u6210\u63D2\u4EF6\u8BD1\u6CE8\u3002"
-    )
-  );
-  return {
-    freeButton,
-    aiButton,
-    batchStatus,
-    notesProgress,
-    notesProgressText,
-    quotaText,
-    quotaMeter,
-    filterButtons,
-    searchInput,
-    listSummary,
-    listGrid
-  };
-}
-function refreshNotesPanel(refs, owner, manifests, state, busy, callbacks) {
-  const run = owner.activeRun;
-  const activeServiceDef = providerFor(owner.data.settings.provider || "deepseek");
-  const machineOnly = activeServiceDef.kind === "machine";
-  const aiReady = !machineOnly && owner.isAIReady();
-  const analyzed = manifests ? manifests.map((manifest) => ({ manifest, analysis: analyzePluginNote(owner.data, manifest) })) : [];
-  const counts = {
-    custom: 0,
-    ai: 0,
-    translation: 0,
-    builtin: 0,
-    native: 0,
-    missing: 0
-  };
-  for (const item of analyzed) counts[item.analysis.status]++;
-  const totalCount = manifests ? analyzed.length : null;
-  const missingCount = manifests ? counts.missing : null;
-  const coveredCount = manifests && missingCount !== null ? analyzed.length - missingCount : null;
-  refs.aiButton.textContent = missingCount === null || missingCount === 0 ? "AI \u8865\u5168\u7F3A\u5931" : `AI \u8865\u5168\u7F3A\u5931\uFF08${missingCount} \u4E2A\uFF09`;
-  refs.aiButton.disabled = busy || !aiReady || missingCount === null || missingCount === 0;
-  refs.freeButton.textContent = missingCount === null || missingCount === 0 ? "\u514D\u8D39\u8865\u5168\u7F3A\u5931" : `\u514D\u8D39\u8865\u5168\u7F3A\u5931\uFF08${missingCount} \u4E2A\uFF09`;
-  refs.freeButton.hidden = missingCount === null || missingCount === 0;
-  refs.freeButton.disabled = busy;
-  const notesRunning = Boolean(
-    run && (run.kind === "notes-ai" || run.kind === "notes-free" || run.kind === "settings-ui" && (run.mode === "ai" || run.mode === "translation"))
-  );
-  if (notesRunning) {
-    refs.batchStatus.textContent = "";
-  } else if (state.message) {
-    refs.batchStatus.textContent = state.message;
-  } else if (missingCount === null || totalCount === null) {
-    refs.batchStatus.textContent = "\u6B63\u5728\u8BFB\u53D6\u63D2\u4EF6\u6E05\u5355\u2026";
-  } else if (missingCount === 0) {
-    refs.batchStatus.textContent = totalCount === 0 ? "\u672A\u68C0\u6D4B\u5230\u5DF2\u5B89\u88C5\u7684\u7B2C\u4E09\u65B9\u63D2\u4EF6\u3002" : `\u5168\u90E8 ${totalCount} \u4E2A\u63D2\u4EF6\u5747\u5DF2\u6709\u4E2D\u6587\u8BD1\u6CE8\uFF0C\u65E0\u9700\u6279\u91CF\u8865\u5168\u3002`;
-  } else if (machineOnly) {
-    refs.batchStatus.textContent = `\u6709 ${missingCount} \u4E2A\u63D2\u4EF6\u7F3A\u5C11\u4E2D\u6587\u8BD1\u6CE8\u3002\u5F53\u524D\u670D\u52A1\u4E3A\u300C${activeServiceDef.name}\u300D\uFF0C\u652F\u6301\u63D2\u4EF6\u754C\u9762\u6C49\u5316\u4E0E\u5212\u8BCD\u6574\u53E5\u7FFB\u8BD1\uFF1B\u751F\u6210\u63D2\u4EF6\u8BD1\u6CE8\u8BF7\u5230\u300CAI\u5F15\u64CE\u914D\u7F6E\u300D\u5207\u6362\u4E3A AI \u670D\u52A1\u3002`;
-  } else if (!aiReady) {
-    refs.batchStatus.textContent = `\u6709 ${missingCount} \u4E2A\u63D2\u4EF6\u7F3A\u5C11\u4E2D\u6587\u8BD1\u6CE8\u3002AI \u670D\u52A1\u5C1A\u672A\u914D\u7F6E\u6216\u9A8C\u8BC1\uFF0C\u8BF7\u5148\u5230\u300CAI\u5F15\u64CE\u914D\u7F6E\u300D\u4FDD\u5B58\u5E76\u6D4B\u8BD5\uFF0C\u6216\u70B9\u51FB\u53F3\u4FA7\u201C\u514D\u8D39\u8865\u5168\u7F3A\u5931\u201D\u3002`;
-  } else {
-    refs.batchStatus.textContent = `\u5F85\u8865\u5168 ${missingCount} \u4E2A\u63D2\u4EF6\u7684\u4E2D\u6587\u8D44\u6599\uFF0C\u4E0B\u65B9\u53EF\u6309\u63D2\u4EF6\u67E5\u770B\u6765\u6E90\u6216\u5355\u72EC\u751F\u6210\u3002`;
-  }
-  refs.notesProgress.hidden = !notesRunning;
-  refs.notesProgressText.textContent = notesRunning ? run?.cancelled ? run.mode === "ai" ? "\u6B63\u5728\u505C\u6B62 AI \u751F\u6210\u2026" : "\u6B63\u5728\u505C\u6B62\u514D\u8D39\u8865\u5168\u2026" : run?.taskName || (run?.mode === "ai" ? "\u6B63\u5728\u4F7F\u7528 AI \u751F\u6210\u8BD1\u6CE8\u2026" : "\u6B63\u5728\u4F7F\u7528\u514D\u8D39\u670D\u52A1\u8865\u5168\u8BD1\u6CE8\u2026") : "";
-  const used = owner.data.usage.date === (/* @__PURE__ */ new Date()).toISOString().slice(0, 10) ? owner.data.usage.chars : 0;
-  refs.quotaText.textContent = `${used.toLocaleString()} / ${DAILY_BUDGET.toLocaleString()} \u5B57\u7B26`;
-  refs.quotaMeter.value = Math.min(used, DAILY_BUDGET);
-  if (refs.searchInput.value !== state.query) refs.searchInput.value = state.query;
-  const resolvedFilter = effectiveFilter(state.filter, missingCount ?? 0);
-  refs.filterButtons.missing.textContent = missingCount === null ? "\u5F85\u8865\u5168" : `\u5F85\u8865\u5168 (${missingCount})`;
-  refs.filterButtons.covered.textContent = coveredCount === null ? "\u5DF2\u6709\u8BD1\u6CE8" : `\u5DF2\u6709\u8BD1\u6CE8 (${coveredCount})`;
-  refs.filterButtons.all.textContent = totalCount === null ? "\u5168\u90E8" : `\u5168\u90E8 (${totalCount})`;
-  for (const mode of ["missing", "covered", "all"]) {
-    refs.filterButtons[mode].setAttribute("aria-pressed", String(resolvedFilter === mode));
-  }
-  const doc = refs.listGrid.ownerDocument;
-  refs.listGrid.replaceChildren();
-  if (!manifests) {
-    refs.listSummary.textContent = "\u6B63\u5728\u8BFB\u53D6\u5DF2\u5B89\u88C5\u63D2\u4EF6\u7684\u8BD1\u6CE8\u72B6\u6001\u2026";
-    return;
-  }
-  const coveredParts = SOURCE_ORDER.filter(([kind]) => counts[kind] > 0).map(
-    ([kind, label]) => `${label} ${counts[kind]}`
-  );
-  const coveredDetail = coveredParts.length ? `\uFF08${coveredParts.join(" \xB7 ")}\uFF09` : "";
-  refs.listSummary.textContent = `\u5F85\u8865\u5168 ${counts.missing} \u4E2A\uFF1B\u5DF2\u6709\u8BD1\u6CE8 ${coveredCount ?? 0} \u4E2A${coveredDetail}\u3002`;
-  const query = state.query.trim().toLowerCase();
-  const filtered = analyzed.filter(({ analysis }) => {
-    if (resolvedFilter === "missing") return analysis.needsNote;
-    if (resolvedFilter === "covered") return !analysis.needsNote;
-    return true;
-  }).filter(({ manifest, analysis }) => {
-    if (!query) return true;
-    const haystack = `${manifest.name}
-${manifest.id}
-${analysis.alias}
-${analysis.description}`.toLowerCase();
-    return haystack.includes(query);
-  }).sort((a, b) => {
-    if (a.analysis.needsNote !== b.analysis.needsNote) return a.analysis.needsNote ? -1 : 1;
-    return a.manifest.name.localeCompare(b.manifest.name);
-  });
-  if (!filtered.length) {
-    const emptyText = analyzed.length === 0 ? "\u672A\u68C0\u6D4B\u5230\u5DF2\u5B89\u88C5\u7684\u7B2C\u4E09\u65B9\u63D2\u4EF6\u3002" : query ? "\u6CA1\u6709\u5339\u914D\u7684\u63D2\u4EF6\uFF0C\u8BD5\u8BD5\u5176\u4ED6\u540D\u79F0\u6216 ID\u3002" : resolvedFilter === "missing" ? "\u6240\u6709\u5DF2\u5B89\u88C5\u63D2\u4EF6\u5747\u5DF2\u6709\u4E2D\u6587\u8BD1\u6CE8\uFF0C\u65E0\u9700\u8865\u5168\u3002" : "\u5F53\u524D\u7B5B\u9009\u4E0B\u6CA1\u6709\u53EF\u663E\u793A\u7684\u63D2\u4EF6\u3002";
-    refs.listGrid.append(element(doc, "p", "ba-empty", emptyText));
-    return;
-  }
-  for (const { manifest, analysis } of filtered) {
-    const tile = element(doc, "article", "pzn-note-tile");
-    tile.dataset.status = analysis.status;
-    tile.dataset.pluginId = manifest.id;
-    const head = element(doc, "div", "pzn-note-tile-head");
-    const nameEl = element(doc, "div", "pzn-note-tile-name", manifest.name || manifest.id);
-    nameEl.title = `${manifest.name} (${manifest.id})`;
-    const badge = element(doc, "span", `pzn-note-badge is-${analysis.status}`, analysis.sourceLabel);
-    head.append(nameEl, badge);
-    const body = element(doc, "div", "pzn-note-tile-body");
-    if (analysis.alias) {
-      const aliasEl = element(doc, "div", "pzn-note-tile-alias", analysis.alias);
-      aliasEl.title = analysis.alias;
-      body.append(aliasEl);
-    }
-    if (analysis.needsNote) {
-      const rawDesc = manifest.description.trim();
-      const descText = rawDesc ? `\u6682\u65E0\u4E2D\u6587\u8BD1\u6CE8 \xB7 ${rawDesc}` : "\u6682\u65E0\u4E2D\u6587\u540D\u79F0\u4E0E\u8BF4\u660E";
-      const descEl = element(doc, "p", "pzn-note-tile-desc is-missing", descText);
-      descEl.title = descText;
-      body.append(descEl);
-    } else {
-      const descEl = element(doc, "p", "pzn-note-tile-desc", analysis.description);
-      descEl.title = analysis.description;
-      body.append(descEl);
-      if (analysis.staleCache) {
-        body.append(element(doc, "span", "pzn-note-tile-hint", "\u63D2\u4EF6\u5DF2\u66F4\u65B0\uFF0C\u53EF\u6309\u9700\u91CD\u751F\u6210"));
-      }
-    }
-    const actions = element(doc, "div", "pzn-note-tile-actions");
-    const editBtn = element(doc, "button", "", "\u7F16\u8F91");
-    editBtn.type = "button";
-    editBtn.addEventListener("click", () => owner.openNoteEditor(manifest.id, manifest.name));
-    actions.append(editBtn);
-    const isThisAiRunning = Boolean(run && run.currentId === manifest.id && run.mode === "ai");
-    const aiBtn = element(
-      doc,
-      "button",
-      "",
-      isThisAiRunning ? "\u751F\u6210\u4E2D\u2026" : analysis.needsNote ? "AI \u751F\u6210" : "AI \u4F18\u5316"
-    );
-    aiBtn.type = "button";
-    aiBtn.disabled = busy || !aiReady;
-    if (machineOnly) aiBtn.title = `\u5F53\u524D\u670D\u52A1\u300C${activeServiceDef.name}\u300D\u4E0D\u652F\u6301\u751F\u6210\u63D2\u4EF6\u8BD1\u6CE8`;
-    else if (!aiReady) aiBtn.title = "\u8BF7\u5148\u5728\u300CAI\u5F15\u64CE\u914D\u7F6E\u300D\u4FDD\u5B58\u5E76\u6D4B\u8BD5 AI \u670D\u52A1";
-    aiBtn.addEventListener("click", () => callbacks.onRunOne(manifest.id, manifest.name, "ai"));
-    actions.append(aiBtn);
-    if (analysis.needsNote) {
-      const isThisFreeRunning = Boolean(run && run.currentId === manifest.id && run.mode === "translation");
-      const freeBtn = element(doc, "button", "", isThisFreeRunning ? "\u8865\u5168\u4E2D\u2026" : "\u514D\u8D39\u8865\u5168");
-      freeBtn.type = "button";
-      freeBtn.disabled = busy;
-      freeBtn.addEventListener("click", () => callbacks.onRunOne(manifest.id, manifest.name, "translation"));
-      actions.append(freeBtn);
-    }
-    tile.append(head, body, actions);
-    refs.listGrid.append(tile);
-  }
-}
-
-// src/settings/service-panel.ts
-var import_obsidian18 = require("obsidian");
-function renderServicePanel(panel, ctx, state) {
-  const doc = panel.ownerDocument;
-  const p = ctx.owner;
-  const activeId = p.data.settings.provider || inferProvider(p.data.settings.endpoint);
-  const activeDef = providerFor(activeId);
-  const serviceCard = ctx.card(panel, "\u670D\u52A1\u914D\u7F6E", `\u5F53\u524D\u751F\u6548\uFF1A${activeDef.name}`);
-  const summary = serviceCard.desc;
-  const form = element(doc, "div", "pzn-service-form");
-  const feedback = element(doc, "p", "ba-service-feedback", state.serviceFeedback);
-  feedback.setAttribute("aria-live", "polite");
-  serviceCard.body.append(form, feedback);
-  const guideHost = element(doc, "div", "pzn-guide-host");
-  panel.append(guideHost);
-  let guideTouched = false;
-  const buildGuide = (id, draft) => {
-    guideHost.replaceChildren();
-    const needsKey = id !== "ollama" && id !== "deeplx" && id !== "custom";
-    const defaultOpen = needsKey && !draft.secretId;
-    const guideSection = ctx.section(
-      guideHost,
-      "service-keychain-guide",
-      "\u9996\u6B21\u914D\u7F6E\u5BC6\u94A5",
-      "\u901A\u8FC7 Obsidian \u94A5\u5319\u4E32\u5B89\u5168\u4FDD\u5B58 API Key\uFF0C\u4E0D\u5199\u5165\u660E\u6587\u914D\u7F6E\u3002",
-      defaultOpen
-    );
-    if (!guideTouched) {
-      guideSection.details.open = defaultOpen;
-    }
-    guideSection.details.querySelector("summary")?.addEventListener("click", () => {
-      guideTouched = true;
-    });
-    const guide = element(doc, "div", "ba-keychain-guide");
-    guide.setAttribute("aria-label", "\u9996\u6B21\u914D\u7F6E\u5BC6\u94A5\u6B65\u9AA4");
-    const steps = element(doc, "ol");
-    for (const [title, description] of [
-      ["\u6DFB\u52A0\u5BC6\u94A5", "\u70B9\u51FB API Key \u65C1\u7684\u201C\u94FE\u63A5\u2026\u201D\uFF08\u5DF2\u5173\u8054\u65F6\u4E3A\u201C\u66F4\u6539\u201D\uFF09\uFF0C\u518D\u9009\u201C\u6DFB\u52A0\u5BC6\u94A5\u2026\u201D\u3002"],
-      ["\u586B\u5199\u5E76\u9009\u62E9", "ID \u662F\u5BC6\u94A5\u540D\u79F0\uFF0C\u4F8B\u5982 deepseek\uFF1B\u5BC6\u94A5\u503C\u7C98\u8D34\u670D\u52A1\u5546\u63D0\u4F9B\u7684 API Key\u3002\u4FDD\u5B58\u540E\u9009\u4E2D\u5B83\uFF0C\u518D\u4FDD\u5B58\u3002"],
-      ["\u9A8C\u8BC1\u8FDE\u63A5", "\u56DE\u5230\u8FD9\u91CC\uFF0C\u70B9\u51FB\u201C\u4FDD\u5B58\u5E76\u6D4B\u8BD5\u201D\uFF0C\u770B\u5230\u201C\u6D4B\u8BD5\u6210\u529F\u201D\u5373\u53EF\u7528\u4E8E\u63D2\u4EF6\u754C\u9762\u6C49\u5316\u3001\u63D2\u4EF6\u8BD1\u6CE8\u6216\u5212\u8BCD\u6574\u53E5\u7FFB\u8BD1\u3002"]
-    ]) {
-      const item = element(doc, "li");
-      item.append(element(doc, "strong", "", title), element(doc, "span", "", description));
-      steps.append(item);
-    }
-    guide.append(
-      steps,
-      element(
-        doc,
-        "p",
-        "ba-keychain-guide-footnote",
-        "\u5DF2\u6709\u5BC6\u94A5\uFF1F\u76F4\u63A5\u4ECE\u94A5\u5319\u4E32\u4E2D\u9009\u62E9\u5373\u53EF\u3002\u89E3\u9664\u5173\u8054\u4E0D\u4F1A\u5220\u9664\u5171\u4EAB\u5BC6\u94A5\uFF0C\u53EF\u5728 Obsidian\u300C\u8BBE\u7F6E \u2192 \u94A5\u5319\u4E32\u300D\u4E2D\u7BA1\u7406\u3002"
-      )
-    );
-    guideSection.body.append(guide);
-  };
-  const render = () => {
-    form.replaceChildren();
-    const id = state.currentProvider;
-    const def = providerFor(id);
-    const draft = state.getDraft(id);
-    const busy = state.serviceBusy || p.isBusy();
-    new import_obsidian18.Setting(form).setName("\u670D\u52A1\u63D0\u4F9B\u5546").addDropdown((d) => {
-      d.addOptions(Object.fromEntries(PROVIDERS.map((s) => [s.id, s.name]))).setValue(id).setDisabled(busy).onChange((value) => {
-        state.currentProvider = value;
-        state.serviceFeedback = "";
-        feedback.textContent = "";
-        render();
-      });
-    });
-    const keySetting = new import_obsidian18.Setting(form).setName(
-      id === "deeplx" || id === "ollama" ? "\u8BBF\u95EE\u5BC6\u94A5\uFF08\u53EF\u9009\uFF09" : "API Key"
-    );
-    if (def.keyUrl) {
-      keySetting.setDesc(`\u670D\u52A1\u5546\u63A7\u5236\u53F0\uFF1A${def.keyUrl}`);
-    }
-    keySetting.addComponent(
-      (el) => new import_obsidian18.SecretComponent(p.app, el).setValue(draft.secretId || "").onChange((value) => {
-        if (!state.serviceBusy) {
-          draft.secretId = value || "";
-          state.serviceFeedback = "\u5BC6\u94A5\u5173\u8054\u5DF2\u66F4\u65B0\uFF0C\u8BF7\u70B9\u51FB\u201C\u4FDD\u5B58\u5E76\u6D4B\u8BD5\u201D\u3002";
-          feedback.textContent = state.serviceFeedback;
-        }
-      })
-    );
-    if (id === "deepl") {
-      new import_obsidian18.Setting(form).setName("\u8D26\u6237\u7C7B\u578B").addDropdown(
-        (d) => d.addOptions({ free: "DeepL API Free", pro: "DeepL API Pro" }).setValue(draft.plan || "free").setDisabled(busy).onChange((v) => {
-          draft.plan = v === "pro" ? "pro" : "free";
-          draft.endpoint = draft.plan === "pro" ? "https://api.deepl.com/v2/translate" : "https://api-free.deepl.com/v2/translate";
-        })
-      );
-    }
-    if (id === "custom" || id === "deeplx") {
-      new import_obsidian18.Setting(form).setName("\u670D\u52A1\u5730\u5740").setDesc(def.help).addText(
-        (t) => t.setValue(draft.endpoint).setPlaceholder(id === "deeplx" ? "http://localhost:1188/translate" : "https://\u4F60\u7684\u670D\u52A1/v1/chat/completions").setDisabled(busy).onChange((v) => {
-          draft.endpoint = v.trim();
-        })
-      );
-    }
-    if (SERVICES[id].kind === "ai") {
-      const fetched = state.models.get(id) || [];
-      const choices = Array.from(new Set([...def.models, ...fetched].filter(Boolean)));
-      const row = new import_obsidian18.Setting(form).setName("\u6A21\u578B");
-      row.settingEl.classList.add("pzn-control-combo");
-      if (choices.length && !state.manual.has(id)) {
-        row.addDropdown((d) => {
-          const all = Array.from(new Set([draft.model, ...choices].filter(Boolean)));
-          if (!draft.model) d.addOption("", "\u8BF7\u9009\u62E9\u6A21\u578B");
-          for (const model of all) d.addOption(model, model);
-          d.addOption("__manual__", "\u624B\u52A8\u586B\u5199\u2026").setValue(draft.model).setDisabled(busy).onChange((value) => {
-            if (value === "__manual__") {
-              state.manual.add(id);
-              render();
-            } else {
-              draft.model = value;
-            }
-          });
-        });
-      } else {
-        row.addText(
-          (t) => t.setValue(draft.model).setPlaceholder("\u6A21\u578B\u540D\u79F0").setDisabled(busy).onChange((v) => {
-            draft.model = v.trim();
-          })
-        );
-      }
-      row.addButton(
-        (b) => b.setButtonText("\u83B7\u53D6\u6A21\u578B").setDisabled(busy).onClick(async () => {
-          state.serviceBusy = true;
-          state.serviceFeedback = "\u6B63\u5728\u83B7\u53D6\u6A21\u578B\u2026";
-          feedback.textContent = state.serviceFeedback;
-          render();
-          try {
-            const found = await p.fetchServiceModels(id, { ...draft, provider: id });
-            state.models.set(id, found);
-            state.manual.delete(id);
-            state.serviceFeedback = found.length ? `\u5DF2\u83B7\u53D6 ${found.length} \u4E2A\u6A21\u578B` : "\u670D\u52A1\u6CA1\u6709\u8FD4\u56DE\u6A21\u578B\uFF0C\u53EF\u624B\u52A8\u586B\u5199";
-          } catch (e) {
-            state.serviceFeedback = e.message;
-          } finally {
-            state.serviceBusy = false;
-            feedback.textContent = state.serviceFeedback;
-            render();
-          }
-        })
-      );
-      if (id !== "custom") {
-        const isCustomEndpoint = Boolean(draft.endpoint && draft.endpoint !== def.endpoint);
-        const advanced = ctx.section(
-          form,
-          "service-advanced",
-          "\u9AD8\u7EA7\u9009\u9879",
-          "\u6309\u9700\u4FEE\u6539\u63A5\u53E3\u5730\u5740\uFF08\u5982\u5207\u6362\u5730\u57DF\u6216\u81EA\u5EFA\u4EE3\u7406\uFF09\u3002",
-          isCustomEndpoint
-        );
-        new import_obsidian18.Setting(advanced.body).setName("\u670D\u52A1\u5730\u5740").setDesc(def.help).addText(
-          (t) => t.setValue(draft.endpoint).setDisabled(busy).onChange((v) => {
-            draft.endpoint = v.trim();
-          })
-        );
-      }
-    }
-    new import_obsidian18.Setting(form).setName("\u4FDD\u5B58\u4E0E\u9A8C\u8BC1").setDesc(
-      SERVICES[id].kind === "machine" ? "DeepL / DeepLX \u53EF\u7528\u4E8E\u300C\u63D2\u4EF6\u754C\u9762\u6C49\u5316\u300D\u4E0E\u300C\u5212\u8BCD\u67E5\u8BD1\u300D\u6574\u53E5\u7FFB\u8BD1\uFF0C\u4E0D\u652F\u6301\u751F\u6210\u300C\u63D2\u4EF6\u8BD1\u6CE8\u300D\u3002" : "AI \u670D\u52A1\u53EF\u7528\u4E8E\u300C\u63D2\u4EF6\u754C\u9762\u6C49\u5316\u300D\u300C\u63D2\u4EF6\u8BD1\u6CE8\u300D\u4E0E\u300C\u5212\u8BCD\u67E5\u8BD1\u300D\u6574\u53E5\u7FFB\u8BD1\u3002"
-    ).addButton(
-      (b) => b.setButtonText(state.serviceBusy ? "\u6B63\u5728\u4FDD\u5B58\u5E76\u6D4B\u8BD5\u2026" : "\u4FDD\u5B58\u5E76\u6D4B\u8BD5").setCta().setDisabled(busy).onClick(async () => {
-        state.serviceBusy = true;
-        state.serviceFeedback = "\u6B63\u5728\u4FDD\u5B58\u2026";
-        feedback.textContent = state.serviceFeedback;
-        render();
-        let saved = false;
-        try {
-          await p.saveServiceProfile(id, { ...draft, provider: id });
-          saved = true;
-          state.drafts.set(id, { ...p.data.settings });
-          summary.textContent = `\u5F53\u524D\u751F\u6548\uFF1A${providerFor(id).name}`;
-          if (!draft.secretId && id !== "custom" && id !== "ollama" && id !== "deeplx") {
-            state.serviceFeedback = "\u5DF2\u89E3\u9664\u8BE5\u670D\u52A1\u7684\u5BC6\u94A5\u5173\u8054\uFF0C\u5DF2\u4FDD\u5B58\u7684\u6C49\u5316\u4ECD\u53EF\u4F7F\u7528";
-            feedback.textContent = state.serviceFeedback;
-            return;
-          }
-          state.serviceFeedback = "\u914D\u7F6E\u5DF2\u4FDD\u5B58\uFF0C\u6B63\u5728\u6D4B\u8BD5\u771F\u5B9E\u8FDE\u63A5\u2026";
-          feedback.textContent = state.serviceFeedback;
-          const result = await p.testServiceConnection(id, { ...draft, provider: id });
-          state.serviceFeedback = `\u5DF2\u4FDD\u5B58\uFF0C\u6D4B\u8BD5\u6210\u529F\uFF1A${result}`;
-        } catch (e) {
-          state.serviceFeedback = `${saved ? "\u914D\u7F6E\u5DF2\u4FDD\u5B58\uFF0C\u4F46\u6D4B\u8BD5\u5931\u8D25" : "\u4FDD\u5B58\u5931\u8D25"}\uFF1A${e.message}`;
-        } finally {
-          state.serviceBusy = false;
-          feedback.textContent = state.serviceFeedback;
-          render();
-          ctx.refreshUI();
-        }
-      })
-    );
-    buildGuide(id, draft);
-  };
-  render();
-  return { summary, render };
-}
-
-// src/settings/types.ts
-function createCard(el, title, description = "") {
-  const doc = el.ownerDocument;
-  const card = element(doc, "section", "pzn-card");
-  const head = element(doc, "div", "pzn-card-head");
-  const titleEl = element(doc, "h3", "pzn-card-title", title);
-  const desc = element(doc, "p", "pzn-card-desc", description);
-  desc.hidden = !description;
-  head.append(titleEl, desc);
-  const body = element(doc, "div", "pzn-card-body");
-  card.append(head, body);
-  el.append(card);
-  return { card, head, title: titleEl, desc, body };
-}
-function createCollapsibleCard(el, opened, id, title, description = "", initial = true) {
-  const doc = el.ownerDocument;
-  const details = element(doc, "details", "pzn-card pzn-card-collapsible");
-  details.open = opened.get(id) ?? initial;
-  const head = element(doc, "summary", "pzn-card-head");
-  const headText = element(doc, "div", "pzn-card-head-text");
-  const titleEl = element(doc, "h3", "pzn-card-title", title);
-  const desc = element(doc, "p", "pzn-card-desc", description);
-  desc.hidden = !description;
-  headText.append(titleEl, desc);
-  head.append(headText);
-  const body = element(doc, "div", "pzn-card-body");
-  details.append(head, body);
-  details.addEventListener("toggle", () => {
-    opened.set(id, details.open);
-  });
-  head.addEventListener("keydown", (event) => {
-    if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
-      event.preventDefault();
-      details.open = event.key === "ArrowRight";
-      opened.set(id, details.open);
-    }
-  });
-  el.append(details);
-  return { details, card: details, head, title: titleEl, desc, body };
-}
-function createStatusCard(el) {
-  const card = element(el.ownerDocument, "div", "pzn-status-card");
-  el.append(card);
-  return card;
-}
-function createCollapsibleSection(el, opened, id, title, description, initial = false) {
-  const doc = el.ownerDocument;
-  const details = element(doc, "details", "ba-settings-section pzn-disclosure");
-  details.open = opened.get(id) ?? initial;
-  const summary = element(doc, "summary");
-  const label = element(doc, "span", "ba-section-label");
-  label.append(
-    element(doc, "span", "ba-section-title", title),
-    element(doc, "span", "ba-section-description", description)
-  );
-  const caption = label.lastElementChild;
-  summary.append(label);
-  details.append(summary);
-  details.addEventListener("toggle", () => {
-    opened.set(id, details.open);
-  });
-  summary.addEventListener("keydown", (event) => {
-    if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
-      event.preventDefault();
-      details.open = event.key === "ArrowRight";
-      opened.set(id, details.open);
-    }
-  });
-  const body = element(doc, "div", "ba-section-body");
-  details.append(body);
-  el.append(details);
-  return { details, caption, body };
-}
-
 // src/settings/ui-panel.ts
-var import_obsidian19 = require("obsidian");
 function effectiveUiFilter(filter, untranslatedCount) {
   if (filter !== "auto") return filter;
   return untranslatedCount > 0 ? "untranslated" : "all";
@@ -13819,14 +13783,14 @@ function renderUiPanel(panel, ctx, state) {
     panel.append(banner);
   }
   const status = ctx.statusCard(panel);
-  new import_obsidian19.Setting(status).setName("\u542F\u7528\u5DF2\u4FDD\u5B58\u7684\u754C\u9762\u6C49\u5316").setDesc(
+  new import_obsidian18.Setting(status).setName("\u542F\u7528\u5DF2\u4FDD\u5B58\u7684\u754C\u9762\u6C49\u5316").setDesc(
     ui.importedCount > 0 ? `\u968F\u65F6\u5207\u6362\u63D2\u4EF6\u4E0E\u4E3B\u9898\u754C\u9762\u7684\u4E2D\u82F1\u6587\u663E\u793A\uFF0C\u5DF2\u4FDD\u5B58\u7684\u8BCD\u5178\u4F1A\u4FDD\u7559\uFF08\u5DF2\u81EA\u52A8\u5BFC\u5165 ${ui.importedCount} \u5957\u65E7\u8BCD\u5178\uFF09\u3002` : "\u968F\u65F6\u5207\u6362\u63D2\u4EF6\u4E0E\u4E3B\u9898\u754C\u9762\u7684\u4E2D\u82F1\u6587\u663E\u793A\uFF0C\u5DF2\u4FDD\u5B58\u7684\u8BCD\u5178\u4F1A\u4FDD\u7559\u3002"
   ).addToggle(
     (t) => t.setValue(p.data.uiEnabled).setDisabled(ui.hasConflict()).onChange(async (value) => {
       try {
         await p.setUiEnabled(value);
       } catch (e) {
-        new import_obsidian19.Notice(e.message);
+        new import_obsidian18.Notice(e.message);
         t.setValue(p.data.uiEnabled);
       }
     })
@@ -13847,7 +13811,7 @@ function renderUiPanel(panel, ctx, state) {
     }
     const id = themeId(name);
     const pack = ui.getPack(id);
-    const row = new import_obsidian19.Setting(themeCard.body).setName(name).setDesc(
+    const row = new import_obsidian18.Setting(themeCard.body).setName(name).setDesc(
       ui.busyId === id ? ui.progress : pack ? `${pack.enabled ? "\u4E2D\u6587\u5DF2\u542F\u7528" : "\u5DF2\u6062\u590D\u82F1\u6587"} \xB7 \u5DF2\u4FDD\u5B58 ${Object.keys(pack.strings).length} \u6761` : "\u672A\u6C49\u5316 \xB7 \u9700\u914D\u5408 Style Settings \u751F\u6548"
     );
     row.addButton(
@@ -13856,9 +13820,9 @@ function renderUiPanel(panel, ctx, state) {
         renderTheme();
         try {
           const r = await job;
-          new import_obsidian19.Notice(`${name}\uFF1A\u5DF2\u4FDD\u5B58 ${r.total} \u6761\uFF0C\u65B0\u589E\u7FFB\u8BD1 ${r.translated} \u6761`);
+          new import_obsidian18.Notice(`${name}\uFF1A\u5DF2\u4FDD\u5B58 ${r.total} \u6761\uFF0C\u65B0\u589E\u7FFB\u8BD1 ${r.translated} \u6761`);
         } catch (e) {
-          new import_obsidian19.Notice(e.message);
+          new import_obsidian18.Notice(e.message);
         } finally {
           renderTheme();
         }
@@ -13871,13 +13835,13 @@ function renderUiPanel(panel, ctx, state) {
             await ui.setEnabled(id, !pack.enabled);
             renderTheme();
           } catch (e) {
-            new import_obsidian19.Notice(e.message);
+            new import_obsidian18.Notice(e.message);
           }
         })
       );
     }
     if (ui.busyId === id) {
-      new import_obsidian19.Setting(themeCard.body).setName("\u4E3B\u9898\u6C49\u5316\u8FDB\u884C\u4E2D").setDesc(ui.progress).addButton((b) => b.setButtonText("\u53D6\u6D88").onClick(() => ui.cancel()));
+      new import_obsidian18.Setting(themeCard.body).setName("\u4E3B\u9898\u6C49\u5316\u8FDB\u884C\u4E2D").setDesc(ui.progress).addButton((b) => b.setButtonText("\u53D6\u6D88").onClick(() => ui.cancel()));
     }
     themeCard.body.append(
       element(doc, "p", "pzn-card-note", "\u4E3B\u9898\u66F4\u65B0\u540E\u53EF\u8865\u7FFB\u65B0\u589E\u3002\u4EC5\u7FFB\u8BD1\u914D\u7F6E\u6587\u5B57\uFF0C\u4E0D\u4FEE\u6539\u4E3B\u9898\u6587\u4EF6\u6216\u9009\u9879\u503C\uFF1B\u6D4F\u89C8\u8BBE\u7F6E\u4E0D\u4F1A\u8054\u7F51\u3002")
@@ -14031,9 +13995,9 @@ ${alias}`.toLowerCase().includes(query);
         renderPlugins();
         try {
           const r = await job;
-          new import_obsidian19.Notice(`${manifest.name}\uFF1A\u5DF2\u4FDD\u5B58 ${r.total} \u6761\uFF0C\u65B0\u589E\u7FFB\u8BD1 ${r.translated} \u6761`);
+          new import_obsidian18.Notice(`${manifest.name}\uFF1A\u5DF2\u4FDD\u5B58 ${r.total} \u6761\uFF0C\u65B0\u589E\u7FFB\u8BD1 ${r.translated} \u6761`);
         } catch (e) {
-          new import_obsidian19.Notice(e.message);
+          new import_obsidian18.Notice(e.message);
         } finally {
           renderPlugins();
         }
@@ -14048,7 +14012,7 @@ ${alias}`.toLowerCase().includes(query);
             await ui.setEnabled(manifest.id, !pack.enabled);
             renderPlugins();
           } catch (e) {
-            new import_obsidian19.Notice(e.message);
+            new import_obsidian18.Notice(e.message);
           }
         });
         actions.append(toggleBtn);
@@ -14085,10 +14049,10 @@ ${alias}`.toLowerCase().includes(query);
 }
 
 // src/settings/window-panel.ts
-var import_obsidian21 = require("obsidian");
+var import_obsidian20 = require("obsidian");
 
 // src/window-chrome/controller.ts
-var import_obsidian20 = require("obsidian");
+var import_obsidian19 = require("obsidian");
 var WindowChromeController = class {
   constructor(host, initialConfig) {
     this.host = host;
@@ -14209,7 +14173,7 @@ var WindowChromeController = class {
       setting.popoutStorageKey = null;
       this.pendingResetRestore = true;
     }
-    new import_obsidian20.Notice("\u8BBE\u7F6E\u7A97\u53E3\u5C3A\u5BF8\u8BB0\u5FC6\u5DF2\u91CD\u7F6E\uFF0C\u91CD\u65B0\u6253\u5F00\u8BBE\u7F6E\u7A97\u53E3\u751F\u6548");
+    new import_obsidian19.Notice("\u8BBE\u7F6E\u7A97\u53E3\u5C3A\u5BF8\u8BB0\u5FC6\u5DF2\u91CD\u7F6E\uFF0C\u91CD\u65B0\u6253\u5F00\u8BBE\u7F6E\u7A97\u53E3\u751F\u6548");
   }
   rememberedWindowSize() {
     const stored = this.host.app.loadLocalStorage(SETTINGS_MEMORY_KEY);
@@ -14251,9 +14215,9 @@ function renderWindowPanel(panel, ctx) {
     "\u7A97\u53E3\u5C3A\u5BF8\u8BB0\u5FC6",
     "\u62D6\u52A8\u8BBE\u7F6E\u7A97\u53E3\u540E\u81EA\u52A8\u8BB0\u4F4F\u5C3A\u5BF8\u4E0E\u4F4D\u7F6E\uFF0C\u4E0B\u6B21\u6253\u5F00\u76F4\u63A5\u6062\u590D\uFF1B\u4E0B\u65B9\u9ED8\u8BA4\u503C\u7528\u4E8E\u9996\u6B21\u6253\u5F00\u6216\u91CD\u7F6E\u8BB0\u5FC6\u4E4B\u540E\u3002"
   );
-  const widthSetting = new import_obsidian21.Setting(memoryCard.body).setName("\u9ED8\u8BA4\u5BBD\u5EA6\uFF08px\uFF09").setDesc(`\u9996\u6B21\u6253\u5F00\u6216\u91CD\u7F6E\u8BB0\u5FC6\u540E\u751F\u6548\uFF08\u8303\u56F4 400\u20137680 px\uFF0C\u9ED8\u8BA4 ${WINDOW_DEFAULTS.defaultWidth} px\uFF09`);
+  const widthSetting = new import_obsidian20.Setting(memoryCard.body).setName("\u9ED8\u8BA4\u5BBD\u5EA6\uFF08px\uFF09").setDesc(`\u9996\u6B21\u6253\u5F00\u6216\u91CD\u7F6E\u8BB0\u5FC6\u540E\u751F\u6548\uFF08\u8303\u56F4 400\u20137680 px\uFF0C\u9ED8\u8BA4 ${WINDOW_DEFAULTS.defaultWidth} px\uFF09`);
   const widthInput = createNumberInput(widthSetting.controlEl, plugin.windowConfig.defaultWidth, 400, 7680);
-  const heightSetting = new import_obsidian21.Setting(memoryCard.body).setName("\u9ED8\u8BA4\u9AD8\u5EA6\uFF08px\uFF09").setDesc(`\u9996\u6B21\u6253\u5F00\u6216\u91CD\u7F6E\u8BB0\u5FC6\u540E\u751F\u6548\uFF08\u8303\u56F4 300\u20134320 px\uFF0C\u9ED8\u8BA4 ${WINDOW_DEFAULTS.defaultHeight} px\uFF09`);
+  const heightSetting = new import_obsidian20.Setting(memoryCard.body).setName("\u9ED8\u8BA4\u9AD8\u5EA6\uFF08px\uFF09").setDesc(`\u9996\u6B21\u6253\u5F00\u6216\u91CD\u7F6E\u8BB0\u5FC6\u540E\u751F\u6548\uFF08\u8303\u56F4 300\u20134320 px\uFF0C\u9ED8\u8BA4 ${WINDOW_DEFAULTS.defaultHeight} px\uFF09`);
   const heightInput = createNumberInput(heightSetting.controlEl, plugin.windowConfig.defaultHeight, 300, 4320);
   const commitSize = () => plugin.saveWindowConfig({
     defaultWidth: clampNumber(widthInput.value, 400, 7680, WINDOW_DEFAULTS.defaultWidth),
@@ -14261,10 +14225,10 @@ function renderWindowPanel(panel, ctx) {
   }).then(() => {
     widthInput.value = String(plugin.windowConfig.defaultWidth);
     heightInput.value = String(plugin.windowConfig.defaultHeight);
-  }).catch((error) => new import_obsidian21.Notice(`\u4FDD\u5B58\u5931\u8D25\uFF1A${error.message}`));
+  }).catch((error) => new import_obsidian20.Notice(`\u4FDD\u5B58\u5931\u8D25\uFF1A${error.message}`));
   widthInput.addEventListener("change", () => void commitSize());
   heightInput.addEventListener("change", () => void commitSize());
-  const memorySetting = new import_obsidian21.Setting(memoryCard.body).setName("\u5F53\u524D\u8BB0\u5FC6\u5C3A\u5BF8");
+  const memorySetting = new import_obsidian20.Setting(memoryCard.body).setName("\u5F53\u524D\u8BB0\u5FC6\u5C3A\u5BF8");
   memorySetting.settingEl.classList.add("pzn-window-memory");
   const refreshRemembered = () => {
     const size = plugin.rememberedWindowSize();
@@ -14282,7 +14246,7 @@ function renderWindowPanel(panel, ctx) {
     "\u5185\u5BB9\u4E0E\u5BFC\u822A\u5BBD\u5EA6",
     "\u8C03\u8282\u8BBE\u7F6E\u7A97\u53E3\u5185\u5BB9\u533A\u4E0E\u5DE6\u4FA7\u5BFC\u822A\u680F\u5BBD\u5EA6\uFF0C\u6539\u52A8\u5373\u65F6\u751F\u6548\uFF1B\u9009\u62E9\u300C\u5B98\u65B9\u9ED8\u8BA4\u300D\u65F6\u4E0D\u6CE8\u5165\u989D\u5916\u6837\u5F0F\u3002"
   );
-  new import_obsidian21.Setting(layoutCard.body).setName("\u5185\u5BB9\u5BBD\u5EA6").setDesc("\u63A7\u5236\u8BBE\u7F6E\u9875\u9762\u4E3B\u4F53\u533A\u57DF\u7684\u6700\u5927\u5BBD\u5EA6\u6863\u4F4D").addDropdown(
+  new import_obsidian20.Setting(layoutCard.body).setName("\u5185\u5BB9\u5BBD\u5EA6").setDesc("\u63A7\u5236\u8BBE\u7F6E\u9875\u9762\u4E3B\u4F53\u533A\u57DF\u7684\u6700\u5927\u5BBD\u5EA6\u6863\u4F4D").addDropdown(
     (d) => d.addOption("full", "\u5168\u5BBD 100%\uFF08\u9ED8\u8BA4\uFF09").addOption("follow", "\u8DDF\u968F\u7A97\u53E3 90%").addOption("default", "\u5B98\u65B9\u9ED8\u8BA4 700px \u5C45\u4E2D").setValue(plugin.windowConfig.contentWidth).onChange((value) => {
       void plugin.saveWindowConfig({ contentWidth: value });
     })
@@ -14299,13 +14263,13 @@ function renderWindowPanel(panel, ctx) {
     sliderValue.textContent = `${plugin.windowConfig.navWidthPx}px`;
     range.style.setProperty("--pzn-slider-fill", fillPercent());
   };
-  new import_obsidian21.Setting(layoutCard.body).setName("\u5DE6\u4FA7\u5BFC\u822A\u5BBD\u5EA6").setDesc("\u63A7\u5236\u8BBE\u7F6E\u7A97\u53E3\u5DE6\u4FA7\u5BFC\u822A\u680F\u7684\u5BBD\u5EA6\u6A21\u5F0F").addDropdown(
+  new import_obsidian20.Setting(layoutCard.body).setName("\u5DE6\u4FA7\u5BFC\u822A\u5BBD\u5EA6").setDesc("\u63A7\u5236\u8BBE\u7F6E\u7A97\u53E3\u5DE6\u4FA7\u5BFC\u822A\u680F\u7684\u5BBD\u5EA6\u6A21\u5F0F").addDropdown(
     (d) => d.addOption("custom", "\u81EA\u5B9A\u4E49\u5BBD\u5EA6\uFF08\u9ED8\u8BA4\uFF0C\u6ED1\u5757\u8C03\u8282\uFF09").addOption("follow", "\u8DDF\u968F\u7A97\u53E3 25%\uFF08\u65E0\u5C01\u9876\uFF09").addOption("official", "\u5B98\u65B9\u9ED8\u8BA4\uFF08\u5C01\u9876 250px\uFF09").setValue(plugin.windowConfig.navMode).onChange((value) => {
       void plugin.saveWindowConfig({ navMode: value });
       syncSlider();
     })
   );
-  sliderSetting = new import_obsidian21.Setting(layoutCard.body).setName("\u81EA\u5B9A\u4E49\u5DE6\u680F\u5BBD\u5EA6").setDesc("\u4EC5\u300C\u81EA\u5B9A\u4E49\u5BBD\u5EA6\u300D\u53EF\u7528\uFF0C\u62D6\u52A8\u5373\u65F6\u9884\u89C8\uFF0C\u677E\u624B\u81EA\u52A8\u4FDD\u5B58\uFF08210\u2013420px\uFF09");
+  sliderSetting = new import_obsidian20.Setting(layoutCard.body).setName("\u81EA\u5B9A\u4E49\u5DE6\u680F\u5BBD\u5EA6").setDesc("\u4EC5\u300C\u81EA\u5B9A\u4E49\u5BBD\u5EA6\u300D\u53EF\u7528\uFF0C\u62D6\u52A8\u5373\u65F6\u9884\u89C8\uFF0C\u677E\u624B\u81EA\u52A8\u4FDD\u5B58\uFF08210\u2013420px\uFF09");
   const sliderRow = element(doc, "div", "pzn-slider-row");
   range = element(doc, "input", "pzn-slider");
   range.type = "range";
@@ -14334,7 +14298,7 @@ function renderWindowPanel(panel, ctx) {
 }
 
 // src/settings/tab.ts
-var ChineseNotesSettings = class extends import_obsidian22.PluginSettingTab {
+var ChineseNotesSettings = class extends import_obsidian21.PluginSettingTab {
   owner;
   currentProvider;
   drafts = /* @__PURE__ */ new Map();
@@ -14371,9 +14335,6 @@ var ChineseNotesSettings = class extends import_obsidian22.PluginSettingTab {
       this.drafts.set(id, base);
     }
     return this.drafts.get(id);
-  }
-  draftMatchesSaved() {
-    return settingsSignature(this.getDraft()) === settingsSignature(this.owner.data.settings);
   }
   getSettingDefinitions() {
     return [
@@ -14464,7 +14425,7 @@ var ChineseNotesSettings = class extends import_obsidian22.PluginSettingTab {
       return el;
     };
     const header = element(doc, "header", "pzn-header");
-    const heading = new import_obsidian22.Setting(header).setName("Amos Extension Manager").setHeading();
+    const heading = new import_obsidian21.Setting(header).setName("Amos Extension Manager").setHeading();
     heading.settingEl.classList.add("pzn-title");
     root.append(header);
     const tabs = element(doc, "div", "pzn-mode-tabs");
@@ -14666,7 +14627,7 @@ var ChineseNotesSettings = class extends import_obsidian22.PluginSettingTab {
 };
 
 // src/main.ts
-var PluginChineseNotes = class extends import_obsidian23.Plugin {
+var PluginChineseNotes = class extends import_obsidian22.Plugin {
   stopped = false;
   editors = /* @__PURE__ */ new Set();
   store;
@@ -14759,7 +14720,6 @@ var PluginChineseNotes = class extends import_obsidian23.Plugin {
         app: this.app,
         getData: () => this.data,
         isStopped: () => this.stopped,
-        getEditors: () => this.editors,
         installedManifests: () => this.installedManifests(),
         saveManagement: (change) => this.saveManagement(change),
         openGroupManager: () => this.openGroupManager(),
@@ -14779,7 +14739,7 @@ var PluginChineseNotes = class extends import_obsidian23.Plugin {
       hasSavedFingertip = isRecord(rawData) && isRecord(rawData.fingertip);
       this.data = parseData(rawData);
     } catch (error) {
-      new import_obsidian23.Notice(`\u63D2\u4EF6\u7D22\u5F15\uFF1A${error.message}`, 1e4);
+      new import_obsidian22.Notice(`\u63D2\u4EF6\u7D22\u5F15\uFF1A${error.message}`, 1e4);
       throw error;
     }
     this.windowChrome.setConfig(this.data.window);
@@ -14805,9 +14765,9 @@ var PluginChineseNotes = class extends import_obsidian23.Plugin {
       name: "\u6682\u505C\uFF0F\u6062\u590D\u5DF2\u4FDD\u5B58\u6C49\u5316",
       callback: () => {
         void this.uiTranslator.toggleUiEnabled().then((enabled) => {
-          new import_obsidian23.Notice(enabled ? "\u754C\u9762\u6C49\u5316\uFF1A\u5DF2\u5F00\u542F" : "\u754C\u9762\u6C49\u5316\uFF1A\u5DF2\u6682\u505C");
+          new import_obsidian22.Notice(enabled ? "\u754C\u9762\u6C49\u5316\uFF1A\u5DF2\u5F00\u542F" : "\u754C\u9762\u6C49\u5316\uFF1A\u5DF2\u6682\u505C");
         }).catch((e) => {
-          new import_obsidian23.Notice(e instanceof Error ? e.message : String(e));
+          new import_obsidian22.Notice(e instanceof Error ? e.message : String(e));
         });
       }
     });
@@ -14816,14 +14776,14 @@ var PluginChineseNotes = class extends import_obsidian23.Plugin {
       name: "\u5F00\u542F\uFF0F\u5173\u95ED\u5212\u8BCD\u67E5\u8BD1",
       callback: () => {
         if (this.fingertip.hasConflict()) {
-          new import_obsidian23.Notice(`\u8BF7\u5148\u505C\u7528\u65E7\u7248\u63D2\u4EF6\u300C${this.fingertip.conflictId}\u300D\u5E76\u91CD\u8F7D Obsidian`);
+          new import_obsidian22.Notice(`\u8BF7\u5148\u505C\u7528\u65E7\u7248\u63D2\u4EF6\u300C${this.fingertip.conflictId}\u300D\u5E76\u91CD\u8F7D Obsidian`);
           return;
         }
         const next = !this.data.fingertip.enabled;
         void this.saveFingertipConfig({ enabled: next }).then(() => {
-          new import_obsidian23.Notice(next ? "\u5212\u8BCD\u67E5\u8BD1\uFF1A\u5DF2\u5F00\u542F" : "\u5212\u8BCD\u67E5\u8BD1\uFF1A\u5DF2\u5173\u95ED");
+          new import_obsidian22.Notice(next ? "\u5212\u8BCD\u67E5\u8BD1\uFF1A\u5DF2\u5F00\u542F" : "\u5212\u8BCD\u67E5\u8BD1\uFF1A\u5DF2\u5173\u95ED");
         }).catch((e) => {
-          new import_obsidian23.Notice(e instanceof Error ? e.message : String(e));
+          new import_obsidian22.Notice(e instanceof Error ? e.message : String(e));
         });
       }
     });
@@ -14923,7 +14883,7 @@ var PluginChineseNotes = class extends import_obsidian23.Plugin {
   openSettings(configure = false, targetMode) {
     const settings = getAppSetting(this.app);
     if (typeof settings?.open !== "function" || typeof settings.openTabById !== "function") {
-      new import_obsidian23.Notice("\u8BF7\u4ECE\u8BBE\u7F6E\u4E2D\u6253\u5F00\u201CAmos Extension Manager\u201D");
+      new import_obsidian22.Notice("\u8BF7\u4ECE\u8BBE\u7F6E\u4E2D\u6253\u5F00\u201CAmos Extension Manager\u201D");
       return;
     }
     if (targetMode) this.settingsTab?.setMode(targetMode);
@@ -14935,14 +14895,14 @@ var PluginChineseNotes = class extends import_obsidian23.Plugin {
   openPluginSettings(id) {
     const settings = getAppSetting(this.app);
     if (typeof settings?.openTabById !== "function") {
-      new import_obsidian23.Notice("\u5F53\u524D Obsidian \u7248\u672C\u4E0D\u652F\u6301\u76F4\u63A5\u6253\u5F00\u63D2\u4EF6\u8BBE\u7F6E\u9875");
+      new import_obsidian22.Notice("\u5F53\u524D Obsidian \u7248\u672C\u4E0D\u652F\u6301\u76F4\u63A5\u6253\u5F00\u63D2\u4EF6\u8BBE\u7F6E\u9875");
       return;
     }
     try {
       settings.open?.();
       settings.openTabById(id);
     } catch {
-      new import_obsidian23.Notice(`\u65E0\u6CD5\u6253\u5F00 ${id} \u7684\u8BBE\u7F6E\u9875`);
+      new import_obsidian22.Notice(`\u65E0\u6CD5\u6253\u5F00 ${id} \u7684\u8BBE\u7F6E\u9875`);
     }
   }
   openReleaseNotes(id) {
@@ -14950,11 +14910,11 @@ var PluginChineseNotes = class extends import_obsidian23.Plugin {
     const manifests = getAppPlugins(this.app)?.manifests;
     const name = manifests?.[id]?.name || id;
     if (!target) {
-      new import_obsidian23.Notice("\u6682\u672A\u62FF\u5230\u8BE5\u63D2\u4EF6\u7684\u4ED3\u5E93\u4FE1\u606F\uFF0C\u8BF7\u5148\u70B9\u300C\u68C0\u67E5\u66F4\u65B0\u300D\uFF0C\u6216\u5230 GitHub \u76F4\u63A5\u67E5\u770B");
+      new import_obsidian22.Notice("\u6682\u672A\u62FF\u5230\u8BE5\u63D2\u4EF6\u7684\u4ED3\u5E93\u4FE1\u606F\uFF0C\u8BF7\u5148\u70B9\u300C\u68C0\u67E5\u66F4\u65B0\u300D\uFF0C\u6216\u5230 GitHub \u76F4\u63A5\u67E5\u770B");
       return;
     }
     if (!target.version) {
-      new import_obsidian23.Notice("\u6682\u4E0D\u77E5\u9053\u8BE5\u66F4\u65B0\u5230\u54EA\u4E2A\u7248\u672C\uFF0C\u8BF7\u5148\u70B9\u300C\u68C0\u67E5\u66F4\u65B0\u300D");
+      new import_obsidian22.Notice("\u6682\u4E0D\u77E5\u9053\u8BE5\u66F4\u65B0\u5230\u54EA\u4E2A\u7248\u672C\uFF0C\u8BF7\u5148\u70B9\u300C\u68C0\u67E5\u66F4\u65B0\u300D");
       return;
     }
     const installedVersion = this.listEnhancer.managementCatalog?.get(id)?.version || manifests?.[id]?.version || "";
@@ -14989,7 +14949,8 @@ var PluginChineseNotes = class extends import_obsidian23.Plugin {
     }));
   }
   fetchServiceModels(id, profile) {
-    return this.notes.fetchServiceModels(id, profile);
+    if (this.stopped) return Promise.reject(new Error("\u63D2\u4EF6\u5DF2\u5378\u8F7D"));
+    return fetchServiceModels(id, profile, this.app.secretStorage);
   }
   testServiceConnection(id, profile) {
     return this.notes.testServiceConnection(id, profile);

@@ -1,41 +1,38 @@
-import { requestUrl, type App } from "obsidian";
+import type { App } from "obsidian";
 import type { PluginData } from "../data";
 import {
   SERVICES,
   checkedSettings,
-  engineConfig,
   isLocalEndpoint,
   legacySettingsSignature,
-  listServiceModels,
   providerFor,
   resolveApiKey,
   serviceError,
-  serviceTransport,
   settingsSignature,
+  testMachineServiceConnection,
   type ServiceId,
   type ServiceProfile,
 } from "../services";
 import {
-  defaultClock,
   isRecord,
+  requestWithAbort,
+  safeReadJson,
   type CacheEntry,
   type InstalledManifestInfo,
   type NoteEntry,
 } from "../shared";
-import { Engine } from "../ui-translator";
 import { installedManifests as scanInstalledManifests, readManifest as readPluginManifest } from "./manifests";
 import {
   CATALOG_URL,
   DAILY_BUDGET,
   HAN,
   aiNote,
+  analyzePluginNote,
   chunks,
   displayAlias,
   fingerprint,
   getNote,
   isChineseDescription,
-  needsAIAnalysis,
-  needsTranslation,
   translatedText,
 } from "./model";
 
@@ -146,23 +143,16 @@ export class NotesGenerator {
 
   async http(options: { url: string; method?: string; headers?: Record<string, string>; body?: string }, run: ActiveRun) {
     this.assertRun(run);
-    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const response = await Promise.race([
-        requestUrl({ ...options, throw: false }),
-        new Promise<never>((_resolve, reject) => {
-          timer = setTimeout(() => reject(new Error("timeout")), options.method === "POST" ? 90000 : 25000);
-        }),
-      ]);
+      const response = await requestWithAbort(options, {
+        timeoutMs: options.method === "POST" ? 90000 : 25000,
+        onTimeoutError: () => new Error("timeout"),
+        onNetworkError: () => new Error("network"),
+      });
       this.assertRun(run);
       if (response.status < 200 || response.status >= 300) {
-        let body: unknown = null;
-        try {
-          body = response.json;
-        } catch {
-          body = null;
-        }
-        throw serviceError(response.status, body);
+        const parsed = safeReadJson(response);
+        throw serviceError(response.status, parsed.ok ? parsed.value : null);
       }
       return response;
     } catch (error) {
@@ -176,8 +166,6 @@ export class NotesGenerator {
             ? "无法连接已配置的 AI 服务，请检查服务地址及服务是否运行。"
             : "网络请求失败：无法读取公开插件资料，请稍后重试。",
       );
-    } finally {
-      if (timer !== undefined) clearTimeout(timer);
     }
   }
 
@@ -189,21 +177,10 @@ export class NotesGenerator {
       { url: run.settings.endpoint, method: "POST", headers, body: JSON.stringify(body) },
       run,
     );
-    let result: { choices?: Array<{ message?: { content?: unknown } }> };
-    try {
-      result = response.json;
-    } catch {
-      throw new Error("AI 接口未返回有效 JSON");
-    }
+    const parsed = safeReadJson(response);
+    if (!parsed.ok) throw new Error("AI 接口未返回有效 JSON");
+    const result = parsed.value as { choices?: Array<{ message?: { content?: unknown } }> };
     return aiNote(result?.choices?.[0]?.message?.content);
-  }
-
-  async fetchServiceModels(id: ServiceId, profile: ServiceProfile): Promise<string[]> {
-    if (this.host.isStopped()) throw new Error("插件已卸载");
-    const checked = checkedSettings({ ...profile, provider: id });
-    const apiKey = resolveApiKey(id, checked, this.host.app.secretStorage, false);
-    const controller = new AbortController();
-    return await listServiceModels(id, checked, apiKey, controller.signal);
   }
 
   async testServiceConnection(id: ServiceId, profile: ServiceProfile): Promise<string> {
@@ -211,17 +188,8 @@ export class NotesGenerator {
     const checked = checkedSettings({ ...profile, provider: id });
     const apiKey = resolveApiKey(id, checked, this.host.app.secretStorage, true);
     if (SERVICES[id].kind === "machine") {
-      const config = engineConfig(id, checked, apiKey);
-      const engine = new Engine(config, serviceTransport(id, checked, apiKey), defaultClock);
       const controller = new AbortController();
-      try {
-        return await engine.translate(
-          { scope: "ui", text: "The connection works.", context: "Connection test" },
-          controller.signal,
-        );
-      } finally {
-        engine.dispose();
-      }
+      return await testMachineServiceConnection(id as "deepl" | "deeplx", checked, apiKey, controller.signal);
     }
     if (!checked.endpoint || !checked.model) throw new Error("请选择模型，并填写完整的服务地址。");
     const run = this.startRun("ai", "connection", checked, apiKey);
@@ -434,11 +402,7 @@ export class NotesGenerator {
     try {
       const manifests = await this.loadManifests();
       this.host.onManifestsLoaded?.(manifests);
-      const missing = manifests.filter((m) => {
-        if (Object.hasOwn(this.data.entries, m.id)) return false;
-        if (mode === "ai") return needsAIAnalysis(this.data, m);
-        return needsTranslation(this.data, m);
-      });
+      const missing = manifests.filter((m) => analyzePluginNote(this.data, m).needsNote);
       if (!missing.length) {
         progress("当前无需补全，已有说明可直接在插件列表查看。");
         return { done: 0, total: 0 };

@@ -165,8 +165,6 @@ export function releaseVersionsInRange(
 
 export function releaseSummary(
   notes: ReleaseNoteItem[] | null | undefined,
-  _installed: string,
-  _target: string,
 ): { count: number; skipped: number; text: string } {
   const count = Array.isArray(notes) ? notes.length : 0;
   return {

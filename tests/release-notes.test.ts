@@ -87,12 +87,12 @@ describe("更新说明与跨版本范围解析", () => {
     expect(releaseVersionsInRange(notes, "1.2.0", "1.3.0").map((n) => n.tag)).toEqual(["v1.3.0"]);
     expect(releaseVersionsInRange(notes, "1.3.0", "1.3.0")).toHaveLength(0);
     expect(releaseVersionsInRange(notes, "", "1.2.0").map((n) => n.tag)).toEqual(["1.2.0"]);
-    expect(releaseSummary(range, "1.0.0", "1.3.0")).toEqual({
+    expect(releaseSummary(range)).toEqual({
       count: 3,
       skipped: 2,
       text: "跨越 3 个版本（跳过 2 个中间版本）",
     });
-    expect(releaseSummary([notes[0]], "", "1.3.0")).toEqual({
+    expect(releaseSummary([notes[0]])).toEqual({
       count: 1,
       skipped: 0,
       text: "单个版本更新",

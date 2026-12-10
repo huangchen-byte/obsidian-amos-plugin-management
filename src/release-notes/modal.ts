@@ -149,7 +149,7 @@ export class ReleaseNotesModal extends Modal {
       return;
     }
     this.notes = notes;
-    const summary = releaseSummary(notes, installedVersion || "", version);
+    const summary = releaseSummary(notes);
     spanTag.hidden = !summary.text;
     spanTag.textContent = summary.text;
     this.refs.stage.classList.toggle("has-nav", notes.length > 1);

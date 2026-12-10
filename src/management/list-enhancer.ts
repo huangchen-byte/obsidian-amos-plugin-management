@@ -1,4 +1,4 @@
-import { Notice, type App, type Modal } from "obsidian";
+import { Notice, type App } from "obsidian";
 import type { PluginData } from "../data";
 import { displayAlias, getNote } from "../notes/model";
 import { pendingUpdates, updateVersionOf } from "../release-notes";
@@ -36,7 +36,6 @@ export interface ListState {
   statsGroup: HTMLElement;
   status: HTMLElement;
   nativeSearch: Element | null | undefined;
-  headers: HTMLElement[];
   items: Map<HTMLElement, { order: string }>;
 }
 
@@ -56,7 +55,6 @@ export interface ListEnhancerHost {
   app: App;
   getData(): PluginData;
   isStopped(): boolean;
-  getEditors(): Set<Modal>;
   installedManifests(): Promise<InstalledManifestInfo[]>;
   saveManagement(change: (current: ManagementConfig) => ManagementConfig): Promise<void>;
   openGroupManager(): void;
@@ -82,7 +80,6 @@ export class PluginListEnhancer {
       app: host.app,
       getData: () => host.getData(),
       getCatalog: () => this.managementCatalog,
-      getEditors: () => host.getEditors(),
       openReleaseNotes: (id) => host.openReleaseNotes(id),
       openPluginSettings: (id) => host.openPluginSettings(id),
       saveManagement: (change) => host.saveManagement(change),
@@ -393,7 +390,6 @@ export class PluginListEnhancer {
             this.host.saveManagement((v) => ({
               ...v,
               statusFilter: filter,
-              hideDisabled: filter === "enabled",
             })),
           );
         label.addEventListener("click", activate);
@@ -429,7 +425,6 @@ export class PluginListEnhancer {
         statsGroup,
         status,
         nativeSearch,
-        headers: [],
         items: new Map(),
       };
       state.lists.set(parent, list);
@@ -441,7 +436,6 @@ export class PluginListEnhancer {
           this.host.saveManagement((v) => ({
             ...v,
             statusFilter: statusSelect.select.value,
-            hideDisabled: statusSelect.select.value === "enabled",
           })),
         );
       groupFilter.select.onchange = () =>
@@ -520,8 +514,6 @@ export class PluginListEnhancer {
       return { row, id, name: meta?.name || mount?.originalName || id, ctime: meta?.ctime, mtime: meta?.mtime, index };
     });
     const sorted = sortPlugins(sortable, m.listSort);
-    for (const h of list.headers) h.remove();
-    list.headers = [];
     const scoped = m.groupFilter === "all" ? null : m.groupFilter;
     const inGroup = (item: { id: string }) => scoped === null || (m.assignments[item.id] || "") === scoped;
     const found = new Set(sorted.filter((item) => inGroup(item) && statusOk(item.row) && matchesQuery(item)));
@@ -569,7 +561,6 @@ export class PluginListEnhancer {
     parent.classList.remove("pzn-ordered", "pzn-plugin-list");
     list.toolbar.remove();
     list.nativeSearch?.classList.remove("pzn-native-search");
-    for (const h of list.headers) h.remove();
     for (const [row, saved] of list.items) {
       row.style.order = saved.order;
       row.classList.remove("pzn-row-hidden");

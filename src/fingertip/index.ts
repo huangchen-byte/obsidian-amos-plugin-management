@@ -39,7 +39,6 @@ export {
   speakSmart,
   speakWithBingNeural,
   speakWithBrowser,
-  speakWithYoudao,
   splitTextForBingTts,
   splitTextForBingTtsWithOffsets,
   stopAll,

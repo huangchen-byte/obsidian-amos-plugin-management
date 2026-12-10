@@ -7,7 +7,7 @@ import { sha256Hex } from "./hash";
 import { templateSource } from "./numeric-template";
 import { extractLabels } from "./scanner";
 import type { TranslationFiles } from "./storage";
-import { styleSettingsId, themeId, type ThemeSource } from "./theme-settings";
+import { themeId, type ThemeSource } from "./theme-settings";
 import { confirmLargeTranslation } from "./translation-confirm";
 import { ProgressStore, type ProgressItem, type TranslationProgress } from "./translation-progress";
 import type { UiEntry } from "./ui-context";
@@ -300,5 +300,3 @@ export async function translatePluginJob(input: PluginTranslationInput): Promise
     engine?.dispose();
   }
 }
-
-export { styleSettingsId };

@@ -12,10 +12,6 @@ export interface GroupManagerHost {
 }
 
 export class GroupManager extends Modal {
-  private input?: HTMLInputElement;
-  private list?: HTMLElement;
-  private status?: HTMLElement;
-
   constructor(private owner: GroupManagerHost) {
     super(owner.app);
   }
@@ -91,9 +87,6 @@ export class GroupManager extends Modal {
       }
     }
     this.contentEl.append(add, list, status);
-    this.input = input;
-    this.list = list;
-    this.status = status;
     input.focus();
   }
 

@@ -21,4 +21,10 @@ export {
   serviceUrl,
   validateProfile,
 } from "./validation";
-export { engineConfig, listServiceModels, serviceTransport } from "./transport";
+export {
+  engineConfig,
+  fetchServiceModels,
+  listServiceModels,
+  serviceTransport,
+  testMachineServiceConnection,
+} from "./transport";

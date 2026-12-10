@@ -748,18 +748,6 @@ export function speakSmart(
 }
 
 /**
- * Plays Youdao audio directly via speakSmart.
- */
-export function speakWithYoudao(
-  word: string,
-  accent: FingertipAccent = "us",
-  targetWin?: Window,
-  options?: BingTtsOptions,
-): void {
-  speakSmart(word, accent, targetWin, options);
-}
-
-/**
  * Cancels Web Speech API playback on the target or last active window.
  */
 export function stopSpeech(targetWin?: Window): void {

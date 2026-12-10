@@ -24,26 +24,12 @@
   margin-top: var(--size-4-5);
 }
 
-.pzn-error {
-  color: var(--text-error);
-  white-space: pre-wrap;
-}
-
-.pzn-source,
 .pzn-status {
   margin-top: 4px;
   color: var(--text-muted);
   font-size: var(--font-ui-smaller);
   line-height: 1.5;
   overflow-wrap: anywhere;
-}
-
-.pzn-setting-input {
-  width: min(320px, 100%);
-}
-
-.pzn-help-paragraph {
-  line-height: 1.7;
 }
 
 /* 解除 Obsidian 默认外层 setting-item 的边框与缩进，托管给 .pzn-settings */

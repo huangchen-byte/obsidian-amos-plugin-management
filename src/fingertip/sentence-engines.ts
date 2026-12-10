@@ -573,6 +573,16 @@ function buildWrittenTranslationPrompt(text: string, direction: TranslationDirec
   };
 }
 
+function throwServiceHttpError(res: RequestUrlResponse, serviceName: string): never {
+  const parsed = safeReadJson(res);
+  const mapped = serviceError(res.status, parsed.ok ? parsed.value : null);
+  throw new SentenceEngineError("HTTP", mapped.message, {
+    status: res.status,
+    serviceName,
+    userFacing: true,
+  });
+}
+
 /**
  * Translates a sentence using the plugin's currently configured AI, DeepL, or DeepLX service.
  */
@@ -627,18 +637,7 @@ export async function translateWithActiveService(
     );
 
     if (res.status >= 400) {
-      let body: unknown = null;
-      try {
-        body = res.json;
-      } catch {
-        body = null;
-      }
-      const mapped = serviceError(res.status, body);
-      throw new SentenceEngineError("HTTP", mapped.message, {
-        status: res.status,
-        serviceName,
-        userFacing: true,
-      });
+      throwServiceHttpError(res, serviceName);
     }
 
     const json = parseJsonResponse(res, serviceName);
@@ -673,18 +672,7 @@ export async function translateWithActiveService(
     );
 
     if (res.status >= 400) {
-      let body: unknown = null;
-      try {
-        body = res.json;
-      } catch {
-        body = null;
-      }
-      const mapped = serviceError(res.status, body);
-      throw new SentenceEngineError("HTTP", mapped.message, {
-        status: res.status,
-        serviceName,
-        userFacing: true,
-      });
+      throwServiceHttpError(res, serviceName);
     }
 
     const json = parseJsonResponse(res, serviceName);

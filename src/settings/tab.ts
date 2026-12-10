@@ -4,7 +4,6 @@ import {
   defaultProfile,
   inferProvider,
   providerFor,
-  settingsSignature,
   type ServiceId,
   type ServiceProfile,
 } from "../services";
@@ -82,10 +81,6 @@ export class ChineseNotesSettings extends PluginSettingTab {
       this.drafts.set(id, base);
     }
     return this.drafts.get(id)!;
-  }
-
-  draftMatchesSaved(): boolean {
-    return settingsSignature(this.getDraft()) === settingsSignature(this.owner.data.settings);
   }
 
   getSettingDefinitions(): SettingDefinitionItem[] {

@@ -1,3 +1,4 @@
+import type { SecretStorage } from "obsidian";
 import {
   isRecord,
   requestWithAbort,
@@ -6,7 +7,7 @@ import {
   type TranslationTransport,
 } from "../shared";
 import { SERVICES, type ServiceId, type ServiceProfile } from "./registry";
-import { serviceError, serviceUrl, validateProfile } from "./validation";
+import { checkedSettings, resolveApiKey, serviceError, serviceUrl, validateProfile } from "./validation";
 
 async function jsonRequest(
   url: string,
@@ -39,6 +40,60 @@ async function jsonRequest(
 
 const bearer = (apiKey: string): Record<string, string> => (apiKey ? { Authorization: `Bearer ${apiKey}` } : {});
 
+async function translateMachineItems(
+  id: "deepl" | "deeplx",
+  url: string,
+  apiKey: string,
+  items: Array<{ id: string; text: string }>,
+  signal: AbortSignal,
+  langs: { deeplSource?: string; deeplTarget: string; deeplxSource: string; deeplxTarget: string } = {
+    deeplSource: "EN",
+    deeplTarget: "ZH-HANS",
+    deeplxSource: "EN",
+    deeplxTarget: "ZH",
+  },
+): Promise<Record<string, string>> {
+  const result: Record<string, string> = {};
+  if (id === "deepl") {
+    const payload: Record<string, unknown> = {
+      text: items.map((i) => i.text),
+      target_lang: langs.deeplTarget,
+    };
+    if (langs.deeplSource) payload.source_lang = langs.deeplSource;
+    const response = await jsonRequest(
+      url,
+      { Authorization: `DeepL-Auth-Key ${apiKey}` },
+      payload,
+      signal,
+    );
+    if (!isRecord(response) || !Array.isArray(response.translations) || response.translations.length !== items.length) {
+      throw new Error("翻译服务返回的词条数量不匹配");
+    }
+    const translations: unknown[] = response.translations;
+    items.forEach((item, i) => {
+      const translation = translations[i];
+      if (!isRecord(translation) || typeof translation.text !== "string") {
+        throw new Error("翻译服务返回的译文格式无效");
+      }
+      result[item.id] = translation.text;
+    });
+  } else {
+    for (const item of items) {
+      const response = await jsonRequest(
+        url,
+        bearer(apiKey),
+        { text: item.text, source_lang: langs.deeplxSource, target_lang: langs.deeplxTarget },
+        signal,
+      );
+      if (!isRecord(response) || response.code !== 200 || typeof response.data !== "string") {
+        throw new Error("DeepLX 未返回有效译文");
+      }
+      result[item.id] = response.data;
+    }
+  }
+  return result;
+}
+
 export function serviceTransport(id: ServiceId, profile: ServiceProfile, apiKey: string): TranslationTransport {
   const snapshot = { ...profile };
   return async (body, signal) => {
@@ -46,41 +101,28 @@ export function serviceTransport(id: ServiceId, profile: ServiceProfile, apiKey:
     if (SERVICES[id].kind === "ai") return jsonRequest(url, bearer(apiKey), body, signal);
     const request = body as { messages: { role: string; content: string }[] };
     const items = JSON.parse(request.messages.find((m) => m.role === "user")!.content) as { id: string; text: string }[];
-    const result: Record<string, string> = {};
-    if (id === "deepl") {
-      const response = await jsonRequest(
-        url,
-        { Authorization: `DeepL-Auth-Key ${apiKey}` },
-        { text: items.map((i) => i.text), source_lang: "EN", target_lang: "ZH-HANS" },
-        signal,
-      );
-      if (!isRecord(response) || !Array.isArray(response.translations) || response.translations.length !== items.length) {
-        throw new Error("翻译服务返回的词条数量不匹配");
-      }
-      const translations: unknown[] = response.translations;
-      items.forEach((item, i) => {
-        const translation = translations[i];
-        if (!isRecord(translation) || typeof translation.text !== "string") {
-          throw new Error("翻译服务返回的译文格式无效");
-        }
-        result[item.id] = translation.text;
-      });
-    } else {
-      for (const item of items) {
-        const response = await jsonRequest(
-          url,
-          bearer(apiKey),
-          { text: item.text, source_lang: "EN", target_lang: "ZH" },
-          signal,
-        );
-        if (!isRecord(response) || response.code !== 200 || typeof response.data !== "string") {
-          throw new Error("DeepLX 未返回有效译文");
-        }
-        result[item.id] = response.data;
-      }
-    }
+    const result = await translateMachineItems(id as "deepl" | "deeplx", url, apiKey, items, signal);
     return { choices: [{ message: { content: JSON.stringify(result) } }] };
   };
+}
+
+export async function testMachineServiceConnection(
+  id: "deepl" | "deeplx",
+  profile: ServiceProfile,
+  apiKey: string,
+  signal: AbortSignal,
+): Promise<string> {
+  const url = validateProfile(id, profile, apiKey);
+  const result = await translateMachineItems(
+    id,
+    url,
+    apiKey,
+    [{ id: "0", text: "The connection works." }],
+    signal,
+  );
+  const text = result["0"]?.trim();
+  if (!text) throw new Error("翻译服务未返回有效译文");
+  return text;
 }
 
 export async function listServiceModels(
@@ -97,6 +139,17 @@ export async function listServiceModels(
   }
   const models: unknown[] = response.data;
   return [...new Set(models.flatMap((m) => (isRecord(m) && typeof m.id === "string" && m.id.trim() ? [m.id] : [])))].sort();
+}
+
+export async function fetchServiceModels(
+  id: ServiceId,
+  profile: ServiceProfile,
+  secretStorage?: Pick<SecretStorage, "getSecret">,
+): Promise<string[]> {
+  const checked = checkedSettings({ ...profile, provider: id });
+  const apiKey = resolveApiKey(id, checked, secretStorage, false);
+  const controller = new AbortController();
+  return await listServiceModels(id, checked, apiKey, controller.signal);
 }
 
 export function engineConfig(id: ServiceId, profile: ServiceProfile, apiKey: string): TranslationEngineConfig {

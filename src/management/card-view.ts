@@ -1,4 +1,4 @@
-import { setIcon, type App, type Modal } from "obsidian";
+import { setIcon, type App } from "obsidian";
 import type { PluginData } from "../data";
 import { displayAlias, displayDescription, getNote, isChineseDescription } from "../notes/model";
 import { rowUpdateButton, updateTargetOf, updateVersionOf } from "../release-notes";
@@ -14,7 +14,6 @@ export interface MountItem {
   alias: HTMLElement;
   box: HTMLElement;
   description: HTMLElement;
-  origin: HTMLElement;
   original: Element | null;
   marker: Comment | null;
   details: HTMLDetailsElement;
@@ -34,7 +33,6 @@ export interface CardViewHost {
   app: App;
   getData(): PluginData;
   getCatalog(): Map<string, InstalledManifestInfo>;
-  getEditors(): Set<Modal>;
   openReleaseNotes(id: string): void;
   openPluginSettings(id: string): void;
   saveManagement(change: (current: ManagementConfig) => ManagementConfig): Promise<void>;
@@ -91,9 +89,8 @@ export class PluginCardManager {
     const alias = element(doc, "span", "pzn-alias");
     const box = element(doc, "div", "pzn-note");
     const description = element(doc, "div", "pzn-description");
-    const origin = element(doc, "div", "pzn-source");
     nameEl.append(alias);
-    box.append(description, origin);
+    box.append(description);
     const stop = (event: Event) => event.stopPropagation();
     box.addEventListener("click", stop);
     box.addEventListener("contextmenu", stop);
@@ -175,7 +172,6 @@ export class PluginCardManager {
       alias,
       box,
       description,
-      origin,
       original,
       marker,
       details,
@@ -215,9 +211,8 @@ export class PluginCardManager {
     if (!mount.nameEl.contains(mount.alias)) mount.nameEl.append(mount.alias);
     if (!mount.nameEl.contains(mount.version)) mount.nameEl.append(mount.version, mount.badge);
     if (!mount.nameEl.contains(mount.updateChip)) mount.version.after(mount.updateChip);
-    const controlNow = mount.row.querySelector(".setting-item-control");
-    if (controlNow) {
-      if (!controlNow.contains(mount.dates)) controlNow.prepend(mount.dates);
+    if (control) {
+      if (!control.contains(mount.dates)) control.prepend(mount.dates);
     } else if (!mount.row.contains(mount.dates)) {
       mount.box.after(mount.dates);
     }
@@ -267,7 +262,6 @@ export class PluginCardManager {
     const text = description || "尚无中文说明，可在插件设置「插件译注」中补全或编辑。";
     if (mount.description.textContent !== text) mount.description.textContent = text;
     mount.description.classList.toggle("pzn-empty", !hasChinese);
-    mount.origin.hidden = true;
     if (!hasChinese) mount.details.open = true;
   }
 
