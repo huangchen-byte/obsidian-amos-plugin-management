@@ -8,8 +8,7 @@ import {
   type ServiceId,
   type ServiceProfile,
 } from "../services";
-import { element } from "../shared/dom";
-import type { InstalledManifestInfo } from "../shared/types";
+import { element, type InstalledManifestInfo } from "../shared";
 import { renderFingertipPanel } from "./fingertip-panel";
 import {
   refreshNotesPanel,

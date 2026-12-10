@@ -1,4 +1,5 @@
 import { requestUrl, type App } from "obsidian";
+import type { PluginData } from "../data";
 import {
   SERVICES,
   checkedSettings,
@@ -14,9 +15,14 @@ import {
   type ServiceId,
   type ServiceProfile,
 } from "../services";
-import { record, type CacheEntry, type InstalledManifestInfo, type NoteEntry, type PluginData } from "../shared/types";
-import { defaultClock } from "../ui-translator/clock";
-import { Engine } from "../ui-translator/core";
+import {
+  defaultClock,
+  isRecord,
+  type CacheEntry,
+  type InstalledManifestInfo,
+  type NoteEntry,
+} from "../shared";
+import { Engine } from "../ui-translator";
 import { installedManifests as scanInstalledManifests, readManifest as readPluginManifest } from "./manifests";
 import {
   CATALOG_URL,
@@ -254,7 +260,7 @@ export class NotesGenerator {
     if (!Array.isArray(parsed)) throw new Error("社区目录格式无效");
     const result = new Map<string, { description: string; repo: string }>();
     for (const m of parsed) {
-      if (record(m) && typeof m.id === "string") {
+      if (isRecord(m) && typeof m.id === "string") {
         result.set(m.id, {
           description: typeof m.description === "string" ? m.description.slice(0, 3000) : "",
           repo:

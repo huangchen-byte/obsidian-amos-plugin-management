@@ -1,7 +1,7 @@
 import { Notice, Setting } from "obsidian";
 import { displayAlias, getNote } from "../notes/model";
-import { element } from "../shared/dom";
-import { themeId } from "../ui-translator/theme-settings";
+import { element } from "../shared";
+import { themeId } from "../ui-translator";
 import type { SettingsPanelContext } from "./types";
 
 export type UiFilterMode = "auto" | "untranslated" | "translated" | "all";

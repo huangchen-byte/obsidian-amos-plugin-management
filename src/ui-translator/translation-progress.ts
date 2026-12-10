@@ -1,7 +1,7 @@
+import { isRecord } from "../shared";
+import { validateTranslation } from "./core";
 import { sha256Hex } from "./hash";
 import type { TranslationFiles } from "./storage";
-import { validateTranslation } from "./core";
-import { isRecord } from "./validation";
 
 export interface ProgressItem {
   text: string;

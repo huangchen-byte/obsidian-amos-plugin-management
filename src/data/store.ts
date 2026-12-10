@@ -1,9 +1,30 @@
-import { fingertipData } from "../fingertip/types";
+import { fingertipData, type FingertipConfig } from "../fingertip/types";
 import { managementData } from "../management/model";
 import { validText } from "../notes/model";
-import { DEFAULT_SETTINGS, PROVIDERS, checkedSettings, type ServiceId } from "../services";
+import { DEFAULT_SETTINGS, PROVIDERS, checkedSettings, type ServiceId, type ServiceProfile } from "../services";
+import {
+  isRecord,
+  type CacheEntry,
+  type ManagementConfig,
+  type NoteEntry,
+  type WindowConfig,
+} from "../shared";
 import { windowData } from "../window-chrome/config";
-import { record, type NoteEntry, type PluginData } from "./types";
+
+export interface PluginData {
+  schemaVersion: number;
+  entries: Record<string, NoteEntry>;
+  cache: Record<string, CacheEntry>;
+  settings: ServiceProfile;
+  profiles: Partial<Record<ServiceId, ServiceProfile>>;
+  connection: { signature: string; checkedAt: number } | null;
+  usage: { date: string; chars: number };
+  management: ManagementConfig;
+  window: WindowConfig;
+  uiEnabled: boolean;
+  uiTranslations?: Record<string, unknown>;
+  fingertip: FingertipConfig;
+}
 
 export function parseData(raw: unknown): PluginData {
   const entries: Record<string, NoteEntry> = Object.create(null);
@@ -21,11 +42,11 @@ export function parseData(raw: unknown): PluginData {
     fingertip: fingertipData(null),
   };
   if (raw === null || raw === undefined) return empty;
-  if (!record(raw) || ![1, 2].includes(raw.schemaVersion as number) || !record(raw.entries)) {
+  if (!isRecord(raw) || ![1, 2].includes(raw.schemaVersion as number) || !isRecord(raw.entries)) {
     throw new Error("备注文件格式不兼容；已停止加载，避免覆盖原数据");
   }
   for (const [id, entry] of Object.entries(raw.entries)) {
-    if (!record(entry)) throw new Error("备注条目格式错误");
+    if (!isRecord(entry)) throw new Error("备注条目格式错误");
     entries[id] = {
       alias: validText(entry.alias, "alias"),
       description: validText(entry.description, "description"),
@@ -35,18 +56,18 @@ export function parseData(raw: unknown): PluginData {
   empty.window = windowData(raw.window);
   empty.uiEnabled = raw.uiEnabled !== false;
   empty.fingertip = fingertipData(raw.fingertip);
-  if (record(raw.uiTranslations)) empty.uiTranslations = raw.uiTranslations;
+  if (isRecord(raw.uiTranslations)) empty.uiTranslations = raw.uiTranslations;
   if (raw.schemaVersion === 1) return empty;
   empty.settings = checkedSettings(raw.settings);
-  if (record(raw.profiles)) {
+  if (isRecord(raw.profiles)) {
     for (const [id, profile] of Object.entries(raw.profiles)) {
-      if (!PROVIDERS.some((p) => p.id === id) || !record(profile)) continue;
+      if (!PROVIDERS.some((p) => p.id === id) || !isRecord(profile)) continue;
       empty.profiles[id as ServiceId] = checkedSettings({ ...profile, provider: id });
     }
   }
   if (empty.settings.endpoint) empty.profiles[empty.settings.provider] = { ...empty.settings };
   if (
-    record(raw.connection) &&
+    isRecord(raw.connection) &&
     typeof raw.connection.signature === "string" &&
     typeof raw.connection.checkedAt === "number" &&
     Number.isFinite(raw.connection.checkedAt)
@@ -54,7 +75,7 @@ export function parseData(raw: unknown): PluginData {
     empty.connection = { signature: raw.connection.signature.slice(0, 5000), checkedAt: raw.connection.checkedAt };
   }
   if (
-    record(raw.usage) &&
+    isRecord(raw.usage) &&
     typeof raw.usage.date === "string" &&
     typeof raw.usage.chars === "number" &&
     Number.isFinite(raw.usage.chars) &&
@@ -62,11 +83,11 @@ export function parseData(raw: unknown): PluginData {
   ) {
     empty.usage = { date: raw.usage.date, chars: raw.usage.chars };
   }
-  if (record(raw.cache)) {
+  if (isRecord(raw.cache)) {
     for (const [id, cached] of Object.entries(raw.cache)) {
       try {
         if (
-          !record(cached) ||
+          !isRecord(cached) ||
           !["translation", "ai"].includes(cached.kind as string) ||
           typeof cached.fingerprint !== "string" ||
           typeof cached.source !== "string" ||

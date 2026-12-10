@@ -13,9 +13,16 @@ import {
   type ServiceId,
   type ServiceProfile,
 } from "../services";
-import type { Transport } from "./core";
+import {
+  defaultClock,
+  getAppPlugins,
+  getAppSetting,
+  getCurrentThemeName,
+  hookMethod,
+  type Clock,
+  type TranslationTransport,
+} from "../shared";
 import { Catalog, type Pack } from "./catalog";
-import { defaultClock, type Clock } from "./clock";
 import { translatePluginJob, translateThemeJob } from "./job-runner";
 import { detectInterfaceLanguage, type LanguageResult } from "./language";
 import { LocalUi, collectUiLabels } from "./local-ui";
@@ -26,22 +33,6 @@ import { viewOwner, type UiEntry } from "./ui-context";
 
 export const CONFLICT_PLUGIN_IDS = ["chinese-ui-translator", "bilingual-assistant"] as const;
 const TARGET_LANGUAGE = "简体中文";
-
-interface HostInternals {
-  customCss?: { theme?: string };
-  setting?: {
-    activeTab?: { id: string; containerEl: HTMLElement };
-    modalEl?: HTMLElement;
-    open?: () => void;
-    close?: () => void;
-    openTabById?: (id: string) => void;
-  };
-  plugins: {
-    manifests: Record<string, PluginManifest & { dir?: string }>;
-    enabledPlugins?: Set<string>;
-    plugins?: Record<string, unknown>;
-  };
-}
 
 export interface TranslatorHost {
   app: App;
@@ -84,16 +75,12 @@ export class UiTranslatorController {
     return this.hostPlugin.app;
   }
 
-  private get internals() {
-    return this.app as unknown as HostInternals;
-  }
-
   hasConflict(): boolean {
     return Boolean(this.conflictId);
   }
 
   detectConflict(): string | null {
-    const enabled = this.internals.plugins?.enabledPlugins;
+    const enabled = getAppPlugins(this.app)?.enabledPlugins;
     if (!enabled) return null;
     for (const id of CONFLICT_PLUGIN_IDS) {
       if (id !== this.hostPlugin.manifest.id && enabled.has(id)) return id;
@@ -102,7 +89,7 @@ export class UiTranslatorController {
   }
 
   currentThemeName(): string {
-    return this.internals.customCss?.theme || "";
+    return getCurrentThemeName(this.app);
   }
 
   async readTheme(): Promise<ThemeSource> {
@@ -134,7 +121,7 @@ export class UiTranslatorController {
 
   private rememberSettings() {
     if (this.hasConflict()) return;
-    const tab = this.internals.setting?.activeTab;
+    const tab = getAppSetting(this.app)?.activeTab;
     if (
       this.closed ||
       !tab?.containerEl?.isConnected ||
@@ -143,7 +130,7 @@ export class UiTranslatorController {
     ) {
       return;
     }
-    const manifest = this.internals.plugins?.manifests?.[tab.id];
+    const manifest = getAppPlugins(this.app)?.manifests?.[tab.id];
     if (!manifest) return;
     const key = tab.id + "@" + manifest.version;
     const saved = this.observedLabels.get(key) || new Set<string>();
@@ -164,7 +151,7 @@ export class UiTranslatorController {
   }
 
   manifests() {
-    const all = Object.values(this.internals.plugins?.manifests || {});
+    const all = Object.values(getAppPlugins(this.app)?.manifests || {});
     return all
       .filter(
         (m) =>
@@ -274,31 +261,24 @@ export class UiTranslatorController {
   }
 
   private watchLifecycle() {
-    const setting = this.internals.setting;
+    const setting = getAppSetting(this.app);
     if (!setting) return;
-    // Wrapper must preserve the host method's dynamic this while retaining its plugin owner.
-    // eslint-disable-next-line @typescript-eslint/no-this-alias -- Preserve the host method dynamic receiver and plugin owner separately.
-    const owner = this;
     for (const name of ["open", "close", "openTabById"] as const) {
-      const original = setting[name];
-      if (typeof original !== "function") continue;
-      const wrapped = function (this: unknown, ...args: unknown[]) {
-        owner.rememberSettings();
-        if (name === "close") {
-          owner.closed = true;
-          const doc = setting.activeTab?.containerEl?.ownerDocument || setting.modalEl?.ownerDocument;
-          if (doc && doc !== owner.app.workspace.containerEl.ownerDocument) owner.release(doc);
-          else owner.stopSessions();
-        }
-        const result: unknown = Reflect.apply(original, this, args);
-        if (name === "open") owner.closed = false;
-        owner.schedule();
-        return result;
-      };
-      (setting as Record<string, unknown>)[name] = wrapped;
-      this.hooks.push(() => {
-        if (setting[name] === wrapped) (setting as Record<string, unknown>)[name] = original;
-      });
+      this.hooks.push(
+        hookMethod(setting, name, (next, receiver, args) => {
+          this.rememberSettings();
+          if (name === "close") {
+            this.closed = true;
+            const doc = setting.activeTab?.containerEl?.ownerDocument || setting.modalEl?.ownerDocument;
+            if (doc && doc !== this.app.workspace.containerEl.ownerDocument) this.release(doc);
+            else this.stopSessions();
+          }
+          const result: unknown = next.apply(receiver, args);
+          if (name === "open") this.closed = false;
+          this.schedule();
+          return result;
+        }),
+      );
     }
   }
 
@@ -347,10 +327,11 @@ export class UiTranslatorController {
     if (this.themeLoading !== this.currentThemeName()) void this.loadTheme();
     this.rememberSettings();
     const roots = new Map<HTMLElement, string>();
-    const tab = this.internals.setting?.activeTab;
+    const tab = getAppSetting(this.app)?.activeTab;
+    const pluginsInternals = getAppPlugins(this.app);
     if (!this.closed && tab?.containerEl?.isConnected) {
       this.watch(tab.containerEl.ownerDocument);
-      if (tab.id !== this.hostPlugin.manifest.id && this.internals.plugins?.manifests?.[tab.id]) {
+      if (tab.id !== this.hostPlugin.manifest.id && pluginsInternals?.manifests?.[tab.id]) {
         roots.set(tab.containerEl, tab.id);
       }
     }
@@ -358,7 +339,7 @@ export class UiTranslatorController {
     const installed = new Set(this.manifests().map((m) => m.id));
     this.app.workspace.iterateAllLeaves((leaf) => {
       this.watch(leaf.view.containerEl.ownerDocument);
-      const id = viewOwner(leaf.view, this.internals.plugins?.plugins || {}, installed);
+      const id = viewOwner(leaf.view, pluginsInternals?.plugins || {}, installed);
       const root =
         leaf.view.containerEl.closest<HTMLElement>(".workspace-leaf-content[data-type]") ||
         leaf.view.containerEl.querySelector<HTMLElement>(".workspace-leaf-content[data-type]");
@@ -473,7 +454,7 @@ export class UiTranslatorController {
   private resolveTransport(): {
     serviceId: ServiceId;
     config: ReturnType<typeof engineConfig>;
-    transport: Transport;
+    transport: TranslationTransport;
   } {
     const { id, profile } = this.hostPlugin.getActiveService();
     const apiKey = resolveApiKey(id, profile, this.app.secretStorage, true);
@@ -490,7 +471,7 @@ export class UiTranslatorController {
     if (this.busyId || this.hostPlugin.isBusy()) throw new Error("已有任务正在进行");
     if (!this.catalogReady) throw new Error("请先检查词典文件");
     const name = this.currentThemeName();
-    if (!this.internals.plugins?.plugins?.[styleSettingsId]) {
+    if (!getAppPlugins(this.app)?.plugins?.[styleSettingsId]) {
       throw new Error("请先安装并启用 Style Settings");
     }
     if (!name) throw new Error("当前使用默认主题，没有主题配置可汉化");
@@ -520,7 +501,7 @@ export class UiTranslatorController {
         themeName: name,
         currentThemeName: () => this.currentThemeName(),
         readTheme: () => this.readTheme(),
-        hasStyleSettings: Boolean(this.internals.plugins?.plugins?.[styleSettingsId]),
+        hasStyleSettings: Boolean(getAppPlugins(this.app)?.plugins?.[styleSettingsId]),
       });
       this.themeRevision++;
       this.theme = result.theme;
@@ -539,7 +520,7 @@ export class UiTranslatorController {
     if (this.hasConflict()) throw new Error(`请先停用「${this.conflictId}」后再汉化`);
     if (this.busyId || this.hostPlugin.isBusy()) throw new Error("已有任务正在进行");
     if (!this.catalogReady) throw new Error("词典尚未正常加载");
-    const manifest = this.internals.plugins?.manifests?.[id];
+    const manifest = getAppPlugins(this.app)?.manifests?.[id];
     if (!manifest || id === this.hostPlugin.manifest.id) throw new Error("未找到目标插件");
     const { serviceId, config, transport } = this.resolveTransport();
     if (!config.endpoint || !config.model) throw new Error("请先保存翻译服务地址和模型");

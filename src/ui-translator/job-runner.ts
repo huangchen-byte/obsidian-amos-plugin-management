@@ -1,7 +1,7 @@
 import type { App, PluginManifest } from "obsidian";
 import type { ServiceId } from "../services";
+import type { Clock } from "../shared";
 import type { Catalog } from "./catalog";
-import type { Clock } from "./clock";
 import { Engine, type Config, type Transport } from "./core";
 import { sha256Hex } from "./hash";
 import { templateSource } from "./numeric-template";

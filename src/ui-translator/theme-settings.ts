@@ -1,9 +1,8 @@
 import { parseYaml } from "obsidian";
-import { sha256Hex } from "./hash";
-import { isRecord } from "./validation";
-import { LocalUi } from "./local-ui";
-import type { Clock } from "./clock";
+import { isRecord, type Clock } from "../shared";
 import type { Catalog } from "./catalog";
+import { sha256Hex } from "./hash";
+import { LocalUi } from "./local-ui";
 
 export const styleSettingsId = "obsidian-style-settings";
 

@@ -1,8 +1,7 @@
-import { requestUrl, type RequestUrlParam, type RequestUrlResponse } from "obsidian";
+import type { RequestUrlParam, RequestUrlResponse } from "obsidian";
 import { SERVICES, type ServiceId, type ServiceProfile } from "../services/registry";
 import { serviceError, validateProfile } from "../services/validation";
-import { defaultClock } from "../ui-translator/clock";
-import { isRecord } from "../ui-translator/validation";
+import { isRecord, requestWithAbort, safeReadJson } from "../shared";
 import type { TranslationDirection } from "./classifier";
 import type { FingertipSentenceEngine } from "./types";
 
@@ -88,60 +87,27 @@ async function requestWithTimeout(
   params: RequestUrlParam,
   opts: { timeoutMs: number; signal?: AbortSignal; serviceName: string },
 ): Promise<RequestUrlResponse> {
-  if (opts.signal?.aborted) {
-    throw new SentenceEngineError("CANCEL", "已取消", { serviceName: opts.serviceName });
-  }
-
-  return await new Promise<RequestUrlResponse>((resolve, reject) => {
-    let settled = false;
-    const finish = (err?: Error, res?: RequestUrlResponse) => {
-      if (settled) return;
-      settled = true;
-      clearTimer();
-      opts.signal?.removeEventListener("abort", onAbort);
-      if (err) reject(err);
-      else resolve(res!);
-    };
-
-    const onAbort = () => finish(new SentenceEngineError("CANCEL", "已取消", { serviceName: opts.serviceName }));
-    const clearTimer = defaultClock.set(
-      () =>
-        finish(
-          new SentenceEngineError("TIMEOUT", `${opts.serviceName}请求超时`, {
-            serviceName: opts.serviceName,
-          }),
-        ),
-      opts.timeoutMs,
-    );
-
-    opts.signal?.addEventListener("abort", onAbort, { once: true });
-
-    try {
-      Promise.resolve(requestUrl({ ...params, throw: false })).then(
-        (res) => finish(undefined, res),
-        () =>
-          finish(
-            new SentenceEngineError("NETWORK", `网络连不上 ${opts.serviceName}`, {
-              serviceName: opts.serviceName,
-            }),
-          ),
-      );
-    } catch {
-      finish(
-        new SentenceEngineError("NETWORK", `无法发起 ${opts.serviceName}请求`, {
-          serviceName: opts.serviceName,
-        }),
-      );
-    }
+  return requestWithAbort(params, {
+    timeoutMs: opts.timeoutMs,
+    signal: opts.signal,
+    onAbortError: () => new SentenceEngineError("CANCEL", "已取消", { serviceName: opts.serviceName }),
+    onTimeoutError: () =>
+      new SentenceEngineError("TIMEOUT", `${opts.serviceName}请求超时`, {
+        serviceName: opts.serviceName,
+      }),
+    onNetworkError: () =>
+      new SentenceEngineError("NETWORK", `网络连不上 ${opts.serviceName}`, {
+        serviceName: opts.serviceName,
+      }),
   });
 }
 
 function parseJsonResponse(res: RequestUrlResponse, serviceName: string): unknown {
-  try {
-    return res.json;
-  } catch {
+  const parsed = safeReadJson(res);
+  if (!parsed.ok) {
     throw new SentenceEngineError("BAD_RESPONSE", `${serviceName}返回了无法识别的结果`, { serviceName });
   }
+  return parsed.value;
 }
 
 function extractBingHost(html: string): string {

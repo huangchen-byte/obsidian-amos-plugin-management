@@ -12,7 +12,7 @@ import type {
   FingertipTtsService,
 } from "../fingertip";
 import { SERVICES } from "../services";
-import { element } from "../shared/dom";
+import { element } from "../shared";
 import type { SettingsPanelContext } from "./types";
 
 /**

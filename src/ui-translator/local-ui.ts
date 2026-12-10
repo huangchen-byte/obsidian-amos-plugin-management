@@ -1,5 +1,4 @@
-import type { Clock } from "./clock";
-import { defaultClock } from "./clock";
+import { defaultClock, type Clock } from "../shared";
 import { isLabelText } from "./scanner";
 import { uiRole, type UiEntry } from "./ui-context";
 import { referencedLabels } from "./semantic-labels";

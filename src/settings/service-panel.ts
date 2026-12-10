@@ -7,7 +7,7 @@ import {
   type ServiceId,
   type ServiceProfile,
 } from "../services";
-import { element } from "../shared/dom";
+import { element } from "../shared";
 import type { SettingsPanelContext } from "./types";
 
 export interface ServicePanelState {

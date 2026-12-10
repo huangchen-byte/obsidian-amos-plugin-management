@@ -1,5 +1,5 @@
 import type { App } from "obsidian";
-import { record, type InstalledManifestInfo } from "../shared/types";
+import { isRecord, type InstalledManifestInfo } from "../shared";
 
 export async function readManifest(app: App, path: string): Promise<InstalledManifestInfo | null> {
   let m: unknown;
@@ -8,7 +8,7 @@ export async function readManifest(app: App, path: string): Promise<InstalledMan
   } catch {
     return null;
   }
-  if (!record(m) || typeof m.id !== "string" || typeof m.name !== "string" || !/^[a-zA-Z0-9_-]+$/.test(m.id)) {
+  if (!isRecord(m) || typeof m.id !== "string" || typeof m.name !== "string" || !/^[a-zA-Z0-9_-]+$/.test(m.id)) {
     return null;
   }
   return {

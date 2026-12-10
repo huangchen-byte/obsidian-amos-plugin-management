@@ -1,5 +1,5 @@
 import { BUILTINS } from "../builtins";
-import { record, type InstalledManifestInfo, type NoteEntry, type PluginData } from "../shared/types";
+import { isRecord, type InstalledManifestInfo, type NoteEntry, type NoteStoreSlice } from "../shared";
 
 export const LIMITS = { alias: 80, description: 800 } as const;
 export const CATALOG_URL = "https://raw.githubusercontent.com/obsidianmd/obsidian-releases/master/community-plugins.json";
@@ -67,13 +67,13 @@ export function aiNote(content: unknown): NoteEntry {
   } catch {
     throw new Error("AI 返回格式不正确，请重试或更换模型");
   }
-  if (!record(parsed)) throw new Error("AI 返回格式不正确");
+  if (!isRecord(parsed)) throw new Error("AI 返回格式不正确");
   const note = { alias: validText(parsed.alias, "alias"), description: validText(parsed.description, "description") };
   if (!HAN.test(note.description) || !note.description) throw new Error("AI 未提供有效中文说明");
   return note;
 }
 
-export function getNote(data: Pick<PluginData, "entries" | "cache">, id: string): NoteEntry {
+export function getNote(data: NoteStoreSlice, id: string): NoteEntry {
   if (Object.hasOwn(data.entries, id)) return data.entries[id];
   if (data.cache?.[id]) return data.cache[id];
   const preset = BUILTINS.get(id);
@@ -122,7 +122,7 @@ export interface PluginNoteAnalysis {
  * Classifies a plugin's Chinese note coverage using the same fallback precedence as card-view.
  */
 export function analyzePluginNote(
-  data: Pick<PluginData, "entries" | "cache">,
+  data: NoteStoreSlice,
   manifest: Pick<InstalledManifestInfo, "id" | "name" | "description"> & { version?: string },
 ): PluginNoteAnalysis {
   const note = getNote(data, manifest.id);
@@ -203,14 +203,14 @@ export function analyzePluginNote(
 }
 
 export function needsTranslation(
-  data: Pick<PluginData, "entries" | "cache">,
+  data: NoteStoreSlice,
   manifest: Pick<InstalledManifestInfo, "id" | "name" | "description">,
 ): boolean {
   return analyzePluginNote(data, manifest).needsNote;
 }
 
 export function needsAIAnalysis(
-  data: Pick<PluginData, "entries" | "cache">,
+  data: NoteStoreSlice,
   manifest: Pick<InstalledManifestInfo, "id" | "name" | "description" | "version">,
 ): boolean {
   return analyzePluginNote(data, manifest).needsNote;

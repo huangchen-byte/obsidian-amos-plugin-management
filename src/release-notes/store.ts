@@ -1,5 +1,5 @@
 import { requestUrl, type App, type PluginManifest } from "obsidian";
-import { record } from "../shared/types";
+import { isRecord, safeReadJson } from "../shared";
 import {
   RELEASE_API,
   RELEASE_CACHE_MAX,
@@ -30,9 +30,9 @@ export class ReleaseNotesStore {
         const adapter = this.plugin.app?.vault?.adapter;
         if (adapter && (await adapter.exists(this.filePath))) {
           const parsed: unknown = JSON.parse(await adapter.read(this.filePath));
-          if (record(parsed) && record(parsed.entries)) {
+          if (isRecord(parsed) && isRecord(parsed.entries)) {
             for (const [key, item] of Object.entries(parsed.entries)) {
-              if (record(item) && (typeof item.body === "string" || typeof item.html === "string")) {
+              if (isRecord(item) && (typeof item.body === "string" || typeof item.html === "string")) {
                 this.entries[key] = item as unknown as ReleaseNoteItem;
               }
             }
@@ -84,13 +84,9 @@ export class ReleaseNotesStore {
       }
       if (response.status === 404) continue;
       if (response.status !== 200) return null;
-      let data: unknown;
-      try {
-        data = response.json;
-      } catch {
-        return null;
-      }
-      if (!record(data)) return null;
+      const parsed = safeReadJson(response);
+      if (!parsed.ok || !isRecord(parsed.value)) return null;
+      const data = parsed.value;
       return {
         kind: "markdown",
         body: typeof data.body === "string" ? data.body.trim() : "",
@@ -115,13 +111,8 @@ export class ReleaseNotesStore {
       return null;
     }
     if (response.status !== 200) return null;
-    let payload: unknown;
-    try {
-      payload = response.json;
-    } catch {
-      return null;
-    }
-    return parseReleaseList(payload);
+    const parsed = safeReadJson(response);
+    return parsed.ok ? parseReleaseList(parsed.value) : null;
   }
 
   async atomEntries(repo: string): Promise<ReleaseNoteItem[] | null> {

@@ -1,4 +1,4 @@
-import { isRecord } from "../ui-translator/validation";
+import { isRecord } from "../shared";
 
 export type FingertipTriggerMode = "ctrl" | "auto";
 export type FingertipTtsService = "youdao" | "bing" | "browser";

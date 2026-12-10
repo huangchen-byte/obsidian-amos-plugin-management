@@ -35,7 +35,7 @@ import {
   translateYoudaoSentence,
 } from "../src/fingertip";
 import { defaultProfile } from "../src/services";
-import { parseData } from "../src/shared";
+import { parseData } from "../src/data";
 import { createTestHost } from "./fixtures";
 import { noticeMessages, resetNotices, setRequestHandler } from "./obsidian-runtime";
 

@@ -1,6 +1,5 @@
 import { Notice, Setting } from "obsidian";
-import { element } from "../shared/dom";
-import type { WindowConfig } from "../shared/types";
+import { element, type WindowConfig } from "../shared";
 import {
   NAV_WIDTH_MAX,
   NAV_WIDTH_MIN,

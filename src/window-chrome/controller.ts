@@ -1,5 +1,12 @@
 import { Notice, type App } from "obsidian";
-import { record, type WindowConfig } from "../shared/types";
+import {
+  getAppSetting,
+  getFloatingSplit,
+  hookMethod,
+  isRecord,
+  type ObsidianSettingInternals,
+  type WindowConfig,
+} from "../shared";
 import {
   CONTENT_WIDTH_CLASSES,
   NAV_MODE_CLASSES,
@@ -16,19 +23,6 @@ import {
 export interface WindowChromeHost {
   app: App;
   getDocuments(): Iterable<Document>;
-}
-
-interface PopoutWindowRecord {
-  win?: { closed?: boolean };
-}
-
-interface SettingWindowInternals {
-  popoutStorageKey?: string | null;
-  popout?: PopoutWindowRecord | null;
-  open?: (...args: unknown[]) => unknown;
-  close?: (...args: unknown[]) => unknown;
-  getPopoutWindow?: () => { closed?: boolean } | null;
-  isInPopoutWindow?: () => boolean;
 }
 
 /**
@@ -61,7 +55,7 @@ export class WindowChromeController {
       if (Array.isArray(rec.children)) for (const child of rec.children) walk(child);
     };
     try {
-      walk((this.host.app.workspace as unknown as { floatingSplit?: unknown })?.floatingSplit);
+      walk(getFloatingSplit(this.host.app));
     } catch {
       // Ignore host internal layout changes.
     }
@@ -114,18 +108,18 @@ export class WindowChromeController {
     this.chromeApplied = null;
   }
 
-  private getSettingInternals(): SettingWindowInternals | null {
-    return (this.host.app as unknown as { setting?: SettingWindowInternals }).setting ?? null;
+  private getSettingInternals(): ObsidianSettingInternals | null {
+    return getAppSetting(this.host.app);
   }
 
-  private isSettingsPopoutOpen(setting: SettingWindowInternals): boolean {
+  private isSettingsPopoutOpen(setting: ObsidianSettingInternals): boolean {
     if (typeof setting.getPopoutWindow === "function") return Boolean(setting.getPopoutWindow());
     if (setting.popout) return !setting.popout.win?.closed;
     if (typeof setting.isInPopoutWindow === "function") return Boolean(setting.isInPopoutWindow());
     return false;
   }
 
-  private restoreStorageKeyIfPending(setting: SettingWindowInternals): void {
+  private restoreStorageKeyIfPending(setting: ObsidianSettingInternals): void {
     if (!this.pendingResetRestore || this.disposed) return;
     if (this.isSettingsPopoutOpen(setting)) return;
     this.pendingResetRestore = false;
@@ -134,34 +128,21 @@ export class WindowChromeController {
     }
   }
 
-  private installSettingHooks(setting: SettingWindowInternals): void {
+  private installSettingHooks(setting: ObsidianSettingInternals): void {
     if (this.settingHooks.length > 0) return;
-    // Wrapper preserves Obsidian's dynamic `this` while tracking reset state on controller.
-    // eslint-disable-next-line @typescript-eslint/no-this-alias -- Need controller reference inside host method wrapper.
-    const owner = this;
-    for (const name of ["open", "close"] as const) {
-      const original = setting[name];
-      if (typeof original !== "function") continue;
-      const hadOwn = Object.prototype.hasOwnProperty.call(setting, name);
-      const wrapped = function (this: unknown, ...args: unknown[]) {
-        if (name === "open") {
-          owner.restoreStorageKeyIfPending(setting);
-          return Reflect.apply(original, this, args);
-        }
+    this.settingHooks.push(
+      hookMethod(setting, "open", (next, receiver, args) => {
+        this.restoreStorageKeyIfPending(setting);
+        return next.apply(receiver, args);
+      }),
+      hookMethod(setting, "close", (next, receiver, args) => {
         try {
-          return Reflect.apply(original, this, args);
+          return next.apply(receiver, args);
         } finally {
-          owner.restoreStorageKeyIfPending(setting);
+          this.restoreStorageKeyIfPending(setting);
         }
-      };
-      setting[name] = wrapped;
-      this.settingHooks.push(() => {
-        if (setting[name] === wrapped) {
-          if (hadOwn) setting[name] = original;
-          else delete setting[name];
-        }
-      });
-    }
+      }),
+    );
   }
 
   applySettingsWindowMemory(): void {
@@ -194,10 +175,10 @@ export class WindowChromeController {
 
   rememberedWindowSize(): { width: number; height: number } {
     const stored = this.host.app.loadLocalStorage(SETTINGS_MEMORY_KEY);
-    const width = record(stored)
+    const width = isRecord(stored)
       ? clampNumber(stored.width, 400, 7680, this.config.defaultWidth)
       : this.config.defaultWidth;
-    const height = record(stored)
+    const height = isRecord(stored)
       ? clampNumber(stored.height, 300, 4320, this.config.defaultHeight)
       : this.config.defaultHeight;
     return { width, height };

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { getNote } from "../src/notes";
-import { DataStore, parseData } from "../src/shared";
+import { DataStore, parseData } from "../src/data";
 import { createTestHost } from "./fixtures";
 
 describe("数据解析、Schema 迁移与串行写入队列", () => {

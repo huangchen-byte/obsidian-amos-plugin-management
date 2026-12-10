@@ -1,5 +1,5 @@
 import { requestUrl } from "obsidian";
-import { defaultClock } from "../ui-translator/clock";
+import { defaultClock } from "../shared";
 import { classifyLookupText, hasCjk } from "./classifier";
 import { BING_EDGE_UA, getBingSession } from "./sentence-engines";
 import {

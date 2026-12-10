@@ -1,6 +1,6 @@
 import { Modal, type App } from "obsidian";
-import { element } from "../shared/dom";
-import type { ManagementConfig, PluginData } from "../shared/types";
+import type { PluginData } from "../data";
+import { element, type ManagementConfig } from "../shared";
 import { managementData } from "./model";
 
 export interface GroupManagerHost {

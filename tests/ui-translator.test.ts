@@ -13,7 +13,7 @@ import { settingsLabels, settingsText, chatLabels, chatText } from "../src/ui-tr
 import { Catalog, type Pack } from "../src/ui-translator/catalog";
 import { ProgressStore } from "../src/ui-translator/translation-progress";
 import { extractTheme, ThemeUi } from "../src/ui-translator/theme-settings";
-import { defaultClock } from "../src/ui-translator/clock";
+import { defaultClock } from "../src/shared";
 import type { TranslationFiles } from "../src/ui-translator/storage";
 
 const config: Config = {

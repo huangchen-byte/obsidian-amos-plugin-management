@@ -1,4 +1,5 @@
 import { Notice, Plugin, type App, type Modal, type PluginManifest } from "obsidian";
+import { DataStore, parseData, type PluginData } from "./data";
 import { FingertipController, fingertipData, type FingertipConfig } from "./fingertip";
 import {
   GroupManager,
@@ -25,16 +26,15 @@ import {
 } from "./services";
 import { ChineseNotesSettings, type SettingsMode } from "./settings";
 import {
-  DataStore,
-  parseData,
-  record,
+  getAppPlugins,
+  getAppSetting,
+  isRecord,
   type InstalledManifestInfo,
   type ManagementConfig,
   type NoteEntry,
-  type PluginData,
   type WindowConfig,
 } from "./shared";
-import { UiTranslatorController, type TranslatorHost } from "./ui-translator/controller";
+import { UiTranslatorController, type TranslatorHost } from "./ui-translator";
 import { WindowChromeController } from "./window-chrome";
 
 export default class PluginChineseNotes extends Plugin implements TranslatorHost {
@@ -157,7 +157,7 @@ export default class PluginChineseNotes extends Plugin implements TranslatorHost
     let hasSavedFingertip = false;
     try {
       const rawData = await this.loadData();
-      hasSavedFingertip = record(rawData) && record(rawData.fingertip);
+      hasSavedFingertip = isRecord(rawData) && isRecord(rawData.fingertip);
       this.data = parseData(rawData);
     } catch (error) {
       new Notice(`插件索引：${(error as Error).message}`, 10000);
@@ -332,8 +332,7 @@ export default class PluginChineseNotes extends Plugin implements TranslatorHost
   }
 
   openSettings(configure = false, targetMode?: SettingsMode): void {
-    const settings = (this.app as unknown as { setting?: { open?: () => void; openTabById?: (id: string) => void } })
-      .setting;
+    const settings = getAppSetting(this.app);
     if (typeof settings?.open !== "function" || typeof settings.openTabById !== "function") {
       new Notice("请从设置中打开“Amos Extension Manager”");
       return;
@@ -346,8 +345,7 @@ export default class PluginChineseNotes extends Plugin implements TranslatorHost
   }
 
   openPluginSettings(id: string): void {
-    const settings = (this.app as unknown as { setting?: { open?: () => void; openTabById?: (id: string) => void } })
-      .setting;
+    const settings = getAppSetting(this.app);
     if (typeof settings?.openTabById !== "function") {
       new Notice("当前 Obsidian 版本不支持直接打开插件设置页");
       return;
@@ -362,8 +360,7 @@ export default class PluginChineseNotes extends Plugin implements TranslatorHost
 
   openReleaseNotes(id: string): void {
     const target = updateTargetOf(this.app, id);
-    const manifests = (this.app as unknown as { plugins?: { manifests?: Record<string, { name?: string; version?: string }> } })
-      .plugins?.manifests;
+    const manifests = getAppPlugins(this.app)?.manifests;
     const name = manifests?.[id]?.name || id;
     if (!target) {
       new Notice("暂未拿到该插件的仓库信息，请先点「检查更新」，或到 GitHub 直接查看");

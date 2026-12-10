@@ -1,8 +1,8 @@
 import { setIcon, type App, type Modal } from "obsidian";
+import type { PluginData } from "../data";
 import { displayAlias, displayDescription, getNote, isChineseDescription } from "../notes/model";
 import { rowUpdateButton, updateTargetOf, updateVersionOf } from "../release-notes";
-import { element, formatDate } from "../shared/dom";
-import type { InstalledManifestInfo, ManagementConfig, PluginData } from "../shared/types";
+import { element, formatDate, type InstalledManifestInfo, type ManagementConfig } from "../shared";
 import { ROW_SELECTOR, rowEnabled } from "./model";
 
 export interface MountItem {

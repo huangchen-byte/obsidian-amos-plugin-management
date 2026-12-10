@@ -1,7 +1,7 @@
-import type { TranslationFiles } from "./storage";
+import { isRecord } from "../shared";
 import { validateTranslation } from "./core";
-import { isRecord } from "./validation";
 import { renderNumeric } from "./numeric-template";
+import type { TranslationFiles } from "./storage";
 
 export interface Pack {
   pluginId: string;

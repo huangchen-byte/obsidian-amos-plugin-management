@@ -6,8 +6,7 @@ import {
   type PluginNoteAnalysis,
 } from "../notes/model";
 import { providerFor } from "../services";
-import { element } from "../shared/dom";
-import type { InstalledManifestInfo } from "../shared/types";
+import { element, type InstalledManifestInfo } from "../shared";
 import type { SettingsPanelContext, SettingsTabHost } from "./types";
 
 export type NotesFilterMode = "auto" | "missing" | "covered" | "all";

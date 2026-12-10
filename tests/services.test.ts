@@ -12,7 +12,7 @@ import {
   serviceTransport,
   serviceUrl,
 } from "../src/services";
-import { parseData } from "../src/shared";
+import { parseData } from "../src/data";
 import { createTestHost } from "./fixtures";
 import { setRequestHandler } from "./obsidian-runtime";
 

@@ -1,7 +1,7 @@
 import { vi } from "vitest";
 import { FileSystemAdapter } from "obsidian";
 import PluginChineseNotes from "../src/main";
-import { parseData } from "../src/shared";
+import { parseData } from "../src/data";
 
 export interface TestHostOptions {
   vaultBasePath?: string;

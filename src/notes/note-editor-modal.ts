@@ -1,7 +1,7 @@
 import { Modal, type App } from "obsidian";
 import { BUILTINS } from "../builtins";
-import { element } from "../shared/dom";
-import type { NoteEntry, PluginData } from "../shared/types";
+import type { PluginData } from "../data";
+import { element, type NoteEntry } from "../shared";
 import { LIMITS, getNote } from "./model";
 
 export interface NoteEditorHost {

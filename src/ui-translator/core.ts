@@ -1,4 +1,10 @@
-import { defaultClock, type Clock } from "./clock";
+import {
+  abortError,
+  defaultClock,
+  type Clock,
+  type TranslationEngineConfig,
+  type TranslationTransport,
+} from "../shared";
 
 export type Scope = "ui" | "reading";
 
@@ -8,16 +14,9 @@ export interface Item {
   scope: Scope;
 }
 
-export interface Config {
-  endpoint: string;
-  model: string;
-  language: string;
-  apiKey: string;
-  online: boolean;
-  glossary: Record<string, string>;
-}
-
-export type Transport = (body: object, signal: AbortSignal) => Promise<unknown>;
+export type Config = TranslationEngineConfig;
+export type Transport = TranslationTransport;
+export { abortError };
 
 const words: Record<string, string> = {
   Settings: "设置",
@@ -34,8 +33,6 @@ const words: Record<string, string> = {
   Language: "语言",
   About: "关于",
 };
-
-export const abortError = () => new DOMException("已取消", "AbortError");
 
 export function validateTranslation(source: string, value: unknown): string {
   if (typeof value !== "string" || !value.trim() || value.length > Math.max(2000, source.length * 12)) {

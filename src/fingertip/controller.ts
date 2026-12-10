@@ -1,4 +1,5 @@
 import { Notice, normalizePath, type App } from "obsidian";
+import { getAppPlugins } from "../shared";
 import { classifyLookupText, hasCjk } from "./classifier";
 import { FingertipPopover } from "./popover";
 import { translateSelection } from "./router";
@@ -7,12 +8,6 @@ import { speakSmart, speakWithBrowser, stopAll, type TtsProgressEvent } from "./
 import { extractLegacyFingertipPatch, type FingertipAccent, type FingertipConfig } from "./types";
 
 export const FINGERTIP_CONFLICT_PLUGIN_ID = "fingertip-translation";
-
-interface HostInternals {
-  plugins?: {
-    enabledPlugins?: Set<string>;
-  };
-}
 
 export interface FingertipHost {
   app: App;
@@ -45,7 +40,7 @@ export class FingertipController {
   }
 
   detectConflict(): string | null {
-    const enabled = (this.app as unknown as HostInternals).plugins?.enabledPlugins;
+    const enabled = getAppPlugins(this.app)?.enabledPlugins;
     if (!enabled) return null;
     return enabled.has(FINGERTIP_CONFLICT_PLUGIN_ID) ? FINGERTIP_CONFLICT_PLUGIN_ID : null;
   }

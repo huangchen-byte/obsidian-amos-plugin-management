@@ -1,9 +1,16 @@
 import { Notice, type App, type Modal } from "obsidian";
+import type { PluginData } from "../data";
 import { displayAlias, getNote } from "../notes/model";
 import { pendingUpdates, updateVersionOf } from "../release-notes";
-import { STATUS_OPTIONS, element, optionsSelect, setSelectOptions, sortSelect } from "../shared/dom";
-import type { InstalledManifestInfo, ManagementConfig, PluginData } from "../shared/types";
+import {
+  element,
+  getAppSetting,
+  setSelectOptions,
+  type InstalledManifestInfo,
+  type ManagementConfig,
+} from "../shared";
 import { PluginCardManager } from "./card-view";
+import { STATUS_OPTIONS, optionsSelect, sortSelect } from "./controls";
 import { ROW_SELECTOR, SIDE_SELECTOR, groupScopeStat, rowEnabled, sortPlugins } from "./model";
 import { ViewportLockController } from "./viewport-lock";
 
@@ -135,8 +142,7 @@ export class PluginListEnhancer {
       keyCancel: () => {},
     };
     state.hold = (event: Event) => {
-      const tab = (this.host.app as unknown as { setting?: { activeTab?: { id: string; containerEl?: HTMLElement } } })
-        .setting?.activeTab;
+      const tab = getAppSetting(this.host.app)?.activeTab;
       const targetEl = event.target as HTMLElement | null;
       const item = targetEl?.closest?.<HTMLElement>("[data-setting-id]");
       const mouse = event as MouseEvent;

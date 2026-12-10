@@ -1,15 +1,15 @@
-import { SORT_MODES } from "../shared/dom";
-import { record, type GroupItem, type ManagementConfig } from "../shared/types";
+import { isRecord, type GroupItem, type ManagementConfig } from "../shared";
+import { SORT_MODES } from "./controls";
 
 export const ROW_SELECTOR = ".mod-settings .setting-item[data-plugin-id]";
 export const SIDE_SELECTOR = '.mod-settings [data-section="community-plugins"]';
 
 export function managementData(raw: unknown): ManagementConfig {
-  const value = record(raw) ? raw : {};
+  const value = isRecord(raw) ? raw : {};
   const groups: GroupItem[] = [];
   for (const g of Array.isArray(value.groups) ? value.groups : []) {
     if (
-      !record(g) ||
+      !isRecord(g) ||
       typeof g.id !== "string" ||
       !/^[a-z0-9-]{1,80}$/.test(g.id) ||
       typeof g.name !== "string" ||
@@ -23,7 +23,7 @@ export function managementData(raw: unknown): ManagementConfig {
     groups.push({ id: g.id, name: g.name.trim() });
   }
   const assignments: Record<string, string> = Object.create(null);
-  if (record(value.assignments)) {
+  if (isRecord(value.assignments)) {
     for (const [id, group] of Object.entries(value.assignments)) {
       if (/^[a-zA-Z0-9_-]+$/.test(id) && typeof group === "string" && groups.some((g) => g.id === group)) {
         assignments[id] = group;

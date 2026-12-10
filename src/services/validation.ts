@@ -1,5 +1,5 @@
 import type { SecretStorage } from "obsidian";
-import { isRecord } from "../ui-translator/validation";
+import { isRecord } from "../shared";
 import {
   PROVIDERS,
   SERVICES,

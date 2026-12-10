@@ -1,5 +1,5 @@
 import { Component, MarkdownRenderer, Modal, type App } from "obsidian";
-import { element } from "../shared/dom";
+import { element } from "../shared";
 import { formatReleaseDate, releaseSummary, sanitizeReleaseHtml, type ReleaseNoteItem } from "./parser";
 import type { ReleaseNotesStore } from "./store";
 

@@ -1,5 +1,5 @@
 import { tokenizer } from "acorn";
-import { yieldToUi } from "./clock";
+import { yieldToUi } from "../shared";
 import { isUiCandidate, isLabelText } from "./scanner";
 
 export interface LanguageResult {

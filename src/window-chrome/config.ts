@@ -1,4 +1,4 @@
-import { record, type WindowConfig } from "../shared/types";
+import { isRecord, type WindowConfig } from "../shared";
 
 export const WINDOW_DEFAULTS = Object.freeze({
   defaultWidth: 1200,
@@ -33,7 +33,7 @@ export function clampNumber(value: unknown, min: number, max: number, fallback: 
 }
 
 export function windowData(raw: unknown): WindowConfig {
-  const value = record(raw) ? raw : {};
+  const value = isRecord(raw) ? raw : {};
   return {
     defaultWidth: clampNumber(value.defaultWidth, 400, 7680, WINDOW_DEFAULTS.defaultWidth),
     defaultHeight: clampNumber(value.defaultHeight, 300, 4320, WINDOW_DEFAULTS.defaultHeight),

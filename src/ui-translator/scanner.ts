@@ -1,5 +1,5 @@
 import { parse, tokenizer } from "acorn";
-import { yieldToUi } from "./clock";
+import { yieldToUi } from "../shared";
 import { numericValues } from "./numeric-template";
 
 export function isLabelText(text: string, names: Set<string>) {

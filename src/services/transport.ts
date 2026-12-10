@@ -1,7 +1,10 @@
-import { requestUrl } from "obsidian";
-import { defaultClock } from "../ui-translator/clock";
-import { abortError, type Config, type Transport } from "../ui-translator/core";
-import { isRecord } from "../ui-translator/validation";
+import {
+  isRecord,
+  requestWithAbort,
+  safeReadJson,
+  type TranslationEngineConfig,
+  type TranslationTransport,
+} from "../shared";
 import { SERVICES, type ServiceId, type ServiceProfile } from "./registry";
 import { serviceError, serviceUrl, validateProfile } from "./validation";
 
@@ -11,59 +14,32 @@ async function jsonRequest(
   body: object | undefined,
   signal: AbortSignal,
 ): Promise<unknown> {
-  if (signal.aborted) throw abortError();
-  return await new Promise((resolve, reject) => {
-    let done = false;
-    const finish = (error?: Error, value?: unknown) => {
-      if (done) return;
-      done = true;
-      cancelTimer();
-      signal.removeEventListener("abort", cancel);
-      if (error) reject(error);
-      else resolve(value);
-    };
-    const cancel = () => finish(abortError());
-    const cancelTimer = defaultClock.set(() => finish(new Error("请求超时，请稍后重试")), 30000);
-    signal.addEventListener("abort", cancel, { once: true });
-    try {
-      Promise.resolve(
-        requestUrl({
-          url,
-          method: body ? "POST" : "GET",
-          headers,
-          contentType: "application/json",
-          ...(body ? { body: JSON.stringify(body) } : {}),
-          throw: false,
-        }),
-      ).then(
-        (result) => {
-          if (result.status >= 400) {
-            let parsedBody: unknown = null;
-            try {
-              parsedBody = result.json;
-            } catch {
-              parsedBody = null;
-            }
-            finish(serviceError(result.status, parsedBody));
-          } else {
-            try {
-              finish(undefined, result.json);
-            } catch {
-              finish(new Error("服务返回的内容不是 JSON"));
-            }
-          }
-        },
-        () => finish(new Error("无法连接服务，请检查地址和网络")),
-      );
-    } catch {
-      finish(new Error("无法发起服务请求"));
-    }
-  });
+  const result = await requestWithAbort(
+    {
+      url,
+      method: body ? "POST" : "GET",
+      headers,
+      contentType: "application/json",
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    },
+    {
+      timeoutMs: 30000,
+      signal,
+    },
+  );
+  const parsed = safeReadJson(result);
+  if (result.status >= 400) {
+    throw serviceError(result.status, parsed.ok ? parsed.value : null);
+  }
+  if (!parsed.ok) {
+    throw new Error("服务返回的内容不是 JSON");
+  }
+  return parsed.value;
 }
 
 const bearer = (apiKey: string): Record<string, string> => (apiKey ? { Authorization: `Bearer ${apiKey}` } : {});
 
-export function serviceTransport(id: ServiceId, profile: ServiceProfile, apiKey: string): Transport {
+export function serviceTransport(id: ServiceId, profile: ServiceProfile, apiKey: string): TranslationTransport {
   const snapshot = { ...profile };
   return async (body, signal) => {
     const url = validateProfile(id, snapshot, apiKey);
@@ -123,7 +99,7 @@ export async function listServiceModels(
   return [...new Set(models.flatMap((m) => (isRecord(m) && typeof m.id === "string" && m.id.trim() ? [m.id] : [])))].sort();
 }
 
-export function engineConfig(id: ServiceId, profile: ServiceProfile, apiKey: string): Config {
+export function engineConfig(id: ServiceId, profile: ServiceProfile, apiKey: string): TranslationEngineConfig {
   return {
     endpoint: serviceUrl(id, profile),
     apiKey,

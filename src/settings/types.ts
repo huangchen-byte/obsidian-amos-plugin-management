@@ -1,9 +1,9 @@
 import type { App, Modal, Plugin } from "obsidian";
+import type { PluginData } from "../data";
 import type { FingertipConfig, FingertipController } from "../fingertip";
 import type { ServiceId, ServiceProfile } from "../services";
-import { element } from "../shared/dom";
-import type { InstalledManifestInfo, PluginData, WindowConfig } from "../shared/types";
-import type { UiTranslatorController } from "../ui-translator/controller";
+import { element, type InstalledManifestInfo, type WindowConfig } from "../shared";
+import type { UiTranslatorController } from "../ui-translator";
 
 export type SettingsMode = "service" | "ui" | "notes" | "fingertip" | "window";
 

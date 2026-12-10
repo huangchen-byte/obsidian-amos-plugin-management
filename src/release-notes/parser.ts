@@ -1,4 +1,4 @@
-import { record } from "../shared/types";
+import { getAppPlugins, isRecord } from "../shared";
 
 export interface ReleaseNoteItem {
   kind: "markdown" | "html";
@@ -55,10 +55,10 @@ const UPDATE_BUTTON_TEXT = /^(更新|升级|update)/i;
 
 export function pendingUpdates(app: unknown): Record<string, string> {
   const map: Record<string, string> = Object.create(null);
-  const raw = (app as { plugins?: { updates?: unknown } } | null | undefined)?.plugins?.updates;
-  if (!record(raw)) return map;
+  const raw = getAppPlugins(app)?.updates;
+  if (!isRecord(raw)) return map;
   for (const [id, info] of Object.entries(raw)) {
-    const version = record(info) && typeof info.version === "string" ? info.version : "";
+    const version = isRecord(info) && typeof info.version === "string" ? info.version : "";
     if (version) map[id] = version;
   }
   return map;
@@ -86,12 +86,10 @@ export function updateVersionOf(row: HTMLElement, updates: Record<string, string
 }
 
 export function updateTargetOf(app: unknown, id: string): { repo: string; version: string } | null {
-  const updates = (app as { plugins?: { updates?: Record<string, unknown> } } | null | undefined)?.plugins?.updates;
-  const info = updates?.[id];
-  if (!info || typeof info !== "object") return null;
-  const rec = info as Record<string, unknown>;
-  const repo = typeof rec.repo === "string" ? rec.repo.trim() : "";
-  const version = typeof rec.version === "string" ? rec.version.trim() : "";
+  const info = getAppPlugins(app)?.updates?.[id];
+  if (!isRecord(info)) return null;
+  const repo = typeof info.repo === "string" ? info.repo.trim() : "";
+  const version = typeof info.version === "string" ? info.version.trim() : "";
   if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo)) return null;
   return { repo, version };
 }
@@ -131,7 +129,7 @@ export function parseReleaseList(payload: unknown): ReleaseNoteItem[] {
   if (!Array.isArray(payload)) return [];
   return payload
     .map((item): ReleaseNoteItem => {
-      const rec = record(item) ? item : {};
+      const rec = isRecord(item) ? item : {};
       return {
         kind: "markdown",
         body: typeof rec.body === "string" ? rec.body.trim() : "",
