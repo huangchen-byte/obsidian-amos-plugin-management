@@ -6,7 +6,8 @@ import {
   type PluginNoteAnalysis,
 } from "../notes/model";
 import { providerFor } from "../services";
-import { element, type InstalledManifestInfo } from "../shared";
+import { createButton, element, type InstalledManifestInfo } from "../shared";
+import { createFilterToolbar, createPluginTile, createTaskProgressBar } from "./components";
 import type { SettingsPanelContext, SettingsTabHost } from "./types";
 
 export type NotesFilterMode = "auto" | "missing" | "covered" | "all";
@@ -64,13 +65,6 @@ export function renderNotesPanel(
 ): NotesPanelRefs {
   const doc = panel.ownerDocument;
   const owner = ctx.owner;
-  const button = (parent: HTMLElement, text: string, callback: () => void, className = "") => {
-    const el = element(doc, "button", className, text);
-    el.type = "button";
-    el.addEventListener("click", callback);
-    parent.append(el);
-    return el;
-  };
 
   const batchCard = ctx.card(
     panel,
@@ -95,11 +89,11 @@ export function renderNotesPanel(
   batchSetting.descEl.setAttribute("role", "status");
   const batchStatus = batchSetting.descEl;
 
-  const notesProgress = element(doc, "div", "pzn-task");
-  const notesProgressText = element(doc, "span");
-  notesProgressText.setAttribute("role", "status");
-  notesProgress.append(notesProgressText);
-  button(notesProgress, "停止", () => owner.cancelTask(), "pzn-text-button");
+  const { container: notesProgress, text: notesProgressText } = createTaskProgressBar(
+    doc,
+    "停止",
+    () => owner.cancelTask(),
+  );
 
   const quota = element(doc, "div", "pzn-quota");
   const quotaHeader = element(doc, "div", "pzn-quota-header");
@@ -124,41 +118,25 @@ export function renderNotesPanel(
   );
   listCard.card.classList.add("pzn-notes-list-card");
 
-  const toolbar = element(doc, "div", "pzn-notes-toolbar");
-  const filterGroup = element(doc, "div", "pzn-filter-pills");
-  filterGroup.setAttribute("role", "group");
-  filterGroup.setAttribute("aria-label", "按译注状态筛选");
-
-  const makeFilterBtn = (mode: ResolvedNotesFilter, label: string) => {
-    const btn = button(
-      filterGroup,
-      label,
-      () => {
-        state.filter = mode;
-        callbacks.onFilterOrQueryChange();
-      },
-      "pzn-filter-pill",
-    );
-    btn.dataset.filter = mode;
-    btn.setAttribute("aria-pressed", "false");
-    return btn;
-  };
-  const filterButtons: Record<ResolvedNotesFilter, HTMLButtonElement> = {
-    missing: makeFilterBtn("missing", "待补全"),
-    covered: makeFilterBtn("covered", "已有译注"),
-    all: makeFilterBtn("all", "全部"),
-  };
-
-  const searchInput = element(doc, "input", "pzn-notes-search");
-  searchInput.type = "search";
-  searchInput.placeholder = "搜索插件名称、中文别名或 ID";
-  searchInput.setAttribute("aria-label", "搜索插件译注");
-  searchInput.value = state.query;
-  searchInput.addEventListener("input", () => {
-    state.query = searchInput.value;
-    callbacks.onFilterOrQueryChange();
+  const { toolbar, filterButtons, searchInput } = createFilterToolbar<ResolvedNotesFilter>(doc, {
+    groupAriaLabel: "按译注状态筛选",
+    filters: [
+      ["missing", "待补全"],
+      ["covered", "已有译注"],
+      ["all", "全部"],
+    ],
+    searchPlaceholder: "搜索插件名称、中文别名或 ID",
+    searchAriaLabel: "搜索插件译注",
+    initialQuery: state.query,
+    onFilterChange: (mode) => {
+      state.filter = mode;
+      callbacks.onFilterOrQueryChange();
+    },
+    onQueryChange: (query) => {
+      state.query = query;
+      callbacks.onFilterOrQueryChange();
+    },
   });
-  toolbar.append(filterGroup, searchInput);
 
   const listSummary = element(doc, "p", "pzn-notes-summary", "正在读取已安装插件的译注状态…");
   listSummary.setAttribute("aria-live", "polite");
@@ -333,67 +311,49 @@ export function refreshNotesPanel(
   }
 
   for (const { manifest, analysis } of filtered) {
-    const tile = element(doc, "article", "pzn-note-tile");
-    tile.dataset.status = analysis.status;
-    tile.dataset.pluginId = manifest.id;
+    const rawDesc = manifest.description.trim();
+    const description = analysis.needsNote
+      ? rawDesc
+        ? `暂无中文译注 · ${rawDesc}`
+        : "暂无中文名称与说明"
+      : analysis.description;
 
-    const head = element(doc, "div", "pzn-note-tile-head");
-    const nameEl = element(doc, "div", "pzn-note-tile-name", manifest.name || manifest.id);
-    nameEl.title = `${manifest.name} (${manifest.id})`;
-    const badge = element(doc, "span", `pzn-note-badge is-${analysis.status}`, analysis.sourceLabel);
-    head.append(nameEl, badge);
+    const { tile, actions } = createPluginTile(doc, {
+      pluginId: manifest.id,
+      status: analysis.status,
+      name: manifest.name,
+      badgeText: analysis.sourceLabel,
+      badgeClass: `pzn-note-badge is-${analysis.status}`,
+      alias: analysis.alias,
+      description,
+      descriptionMissing: analysis.needsNote,
+      hint: !analysis.needsNote && analysis.staleCache ? "插件已更新，可按需重生成" : undefined,
+    });
 
-    const body = element(doc, "div", "pzn-note-tile-body");
-    if (analysis.alias) {
-      const aliasEl = element(doc, "div", "pzn-note-tile-alias", analysis.alias);
-      aliasEl.title = analysis.alias;
-      body.append(aliasEl);
-    }
-    if (analysis.needsNote) {
-      const rawDesc = manifest.description.trim();
-      const descText = rawDesc ? `暂无中文译注 · ${rawDesc}` : "暂无中文名称与说明";
-      const descEl = element(doc, "p", "pzn-note-tile-desc is-missing", descText);
-      descEl.title = descText;
-      body.append(descEl);
-    } else {
-      const descEl = element(doc, "p", "pzn-note-tile-desc", analysis.description);
-      descEl.title = analysis.description;
-      body.append(descEl);
-      if (analysis.staleCache) {
-        body.append(element(doc, "span", "pzn-note-tile-hint", "插件已更新，可按需重生成"));
-      }
-    }
-
-    const actions = element(doc, "div", "pzn-note-tile-actions");
-    const editBtn = element(doc, "button", "", "编辑");
-    editBtn.type = "button";
-    editBtn.addEventListener("click", () => owner.openNoteEditor(manifest.id, manifest.name));
-    actions.append(editBtn);
+    actions.append(createButton(doc, "编辑", () => owner.openNoteEditor(manifest.id, manifest.name)));
 
     const isThisAiRunning = Boolean(run && run.currentId === manifest.id && run.mode === "ai");
-    const aiBtn = element(
+    const aiBtn = createButton(
       doc,
-      "button",
-      "",
       isThisAiRunning ? "生成中…" : analysis.needsNote ? "AI 生成" : "AI 优化",
+      () => callbacks.onRunOne(manifest.id, manifest.name, "ai"),
     );
-    aiBtn.type = "button";
     aiBtn.disabled = busy || !aiReady;
     if (machineOnly) aiBtn.title = `当前服务「${activeServiceDef.name}」不支持生成插件译注`;
     else if (!aiReady) aiBtn.title = "请先在「AI引擎配置」保存并测试 AI 服务";
-    aiBtn.addEventListener("click", () => callbacks.onRunOne(manifest.id, manifest.name, "ai"));
     actions.append(aiBtn);
 
     if (analysis.needsNote) {
       const isThisFreeRunning = Boolean(run && run.currentId === manifest.id && run.mode === "translation");
-      const freeBtn = element(doc, "button", "", isThisFreeRunning ? "补全中…" : "免费补全");
-      freeBtn.type = "button";
+      const freeBtn = createButton(
+        doc,
+        isThisFreeRunning ? "补全中…" : "免费补全",
+        () => callbacks.onRunOne(manifest.id, manifest.name, "translation"),
+      );
       freeBtn.disabled = busy;
-      freeBtn.addEventListener("click", () => callbacks.onRunOne(manifest.id, manifest.name, "translation"));
       actions.append(freeBtn);
     }
 
-    tile.append(head, body, actions);
     refs.listGrid.append(tile);
   }
 }

@@ -2,7 +2,7 @@ import type { App, Modal, Plugin } from "obsidian";
 import type { PluginData } from "../data";
 import type { FingertipConfig, FingertipController } from "../fingertip";
 import type { ServiceId, ServiceProfile } from "../services";
-import { element, type InstalledManifestInfo, type WindowConfig } from "../shared";
+import type { InstalledManifestInfo, WindowConfig } from "../shared";
 import type { UiTranslatorController } from "../ui-translator";
 
 export type SettingsMode = "service" | "ui" | "notes" | "fingertip" | "window";
@@ -64,94 +64,4 @@ export interface SettingsPanelContext {
   ): CollapsibleCardHandle;
   statusCard(el: HTMLElement): HTMLElement;
   refreshUI(): void;
-}
-
-export function createCard(el: HTMLElement, title: string, description = ""): CardHandle {
-  const doc = el.ownerDocument;
-  const card = element(doc, "section", "pzn-card");
-  const head = element(doc, "div", "pzn-card-head");
-  const titleEl = element(doc, "h3", "pzn-card-title", title);
-  const desc = element(doc, "p", "pzn-card-desc", description);
-  desc.hidden = !description;
-  head.append(titleEl, desc);
-  const body = element(doc, "div", "pzn-card-body");
-  card.append(head, body);
-  el.append(card);
-  return { card, head, title: titleEl, desc, body };
-}
-
-export function createCollapsibleCard(
-  el: HTMLElement,
-  opened: Map<string, boolean>,
-  id: string,
-  title: string,
-  description = "",
-  initial = true,
-): CollapsibleCardHandle {
-  const doc = el.ownerDocument;
-  const details = element(doc, "details", "pzn-card pzn-card-collapsible");
-  details.open = opened.get(id) ?? initial;
-  const head = element(doc, "summary", "pzn-card-head");
-  const headText = element(doc, "div", "pzn-card-head-text");
-  const titleEl = element(doc, "h3", "pzn-card-title", title);
-  const desc = element(doc, "p", "pzn-card-desc", description);
-  desc.hidden = !description;
-  headText.append(titleEl, desc);
-  head.append(headText);
-  const body = element(doc, "div", "pzn-card-body");
-  details.append(head, body);
-  details.addEventListener("toggle", () => {
-    opened.set(id, details.open);
-  });
-  head.addEventListener("keydown", (event) => {
-    if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
-      event.preventDefault();
-      details.open = event.key === "ArrowRight";
-      opened.set(id, details.open);
-    }
-  });
-  el.append(details);
-  return { details, card: details, head, title: titleEl, desc, body };
-}
-
-export function createStatusCard(el: HTMLElement): HTMLElement {
-  const card = element(el.ownerDocument, "div", "pzn-status-card");
-  el.append(card);
-  return card;
-}
-
-export function createCollapsibleSection(
-  el: HTMLElement,
-  opened: Map<string, boolean>,
-  id: string,
-  title: string,
-  description: string,
-  initial = false,
-): SectionHandle {
-  const doc = el.ownerDocument;
-  const details = element(doc, "details", "ba-settings-section pzn-disclosure");
-  details.open = opened.get(id) ?? initial;
-  const summary = element(doc, "summary");
-  const label = element(doc, "span", "ba-section-label");
-  label.append(
-    element(doc, "span", "ba-section-title", title),
-    element(doc, "span", "ba-section-description", description),
-  );
-  const caption = label.lastElementChild as HTMLElement;
-  summary.append(label);
-  details.append(summary);
-  details.addEventListener("toggle", () => {
-    opened.set(id, details.open);
-  });
-  summary.addEventListener("keydown", (event) => {
-    if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
-      event.preventDefault();
-      details.open = event.key === "ArrowRight";
-      opened.set(id, details.open);
-    }
-  });
-  const body = element(doc, "div", "ba-section-body");
-  details.append(body);
-  el.append(details);
-  return { details, caption, body };
 }

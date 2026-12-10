@@ -7,7 +7,13 @@ import {
   type ServiceId,
   type ServiceProfile,
 } from "../services";
-import { element, type InstalledManifestInfo } from "../shared";
+import { createButton, element, type InstalledManifestInfo } from "../shared";
+import {
+  createCard,
+  createCollapsibleCard,
+  createCollapsibleSection,
+  createStatusCard,
+} from "./components";
 import { renderFingertipPanel } from "./fingertip-panel";
 import {
   refreshNotesPanel,
@@ -16,15 +22,7 @@ import {
   type NotesPanelRefs,
 } from "./notes-panel";
 import { renderServicePanel } from "./service-panel";
-import {
-  createCard,
-  createCollapsibleCard,
-  createCollapsibleSection,
-  createStatusCard,
-  type SettingsMode,
-  type SettingsPanelContext,
-  type SettingsTabHost,
-} from "./types";
+import type { SettingsMode, SettingsPanelContext, SettingsTabHost } from "./types";
 import { renderUiPanel, type UiFilterMode } from "./ui-panel";
 import { renderWindowPanel } from "./window-panel";
 
@@ -178,14 +176,6 @@ export class ChineseNotesSettings extends PluginSettingTab {
     root.dataset.baIgnore = "";
     root.classList.add("pzn-settings");
 
-    const button = (parent: HTMLElement, text: string, callback: () => void, className = "") => {
-      const el = element(doc, "button", className, text);
-      el.type = "button";
-      el.addEventListener("click", callback);
-      parent.append(el);
-      return el;
-    };
-
     const header = element(doc, "header", "pzn-header");
     const heading = new Setting(header).setName("Amos Extension Manager").setHeading();
     heading.settingEl.classList.add("pzn-title");
@@ -205,7 +195,8 @@ export class ChineseNotesSettings extends PluginSettingTab {
     ];
 
     for (const [index, [mode, title]] of modes.entries()) {
-      const tab = button(tabs, title, () => this.setMode(mode), "pzn-mode-tab");
+      const tab = createButton(doc, title, () => this.setMode(mode), "pzn-mode-tab");
+      tabs.append(tab);
       tab.id = `pzn-tab-${mode}`;
       tab.setAttribute("role", "tab");
       tab.setAttribute("aria-controls", `pzn-panel-${mode}`);

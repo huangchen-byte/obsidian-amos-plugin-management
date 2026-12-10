@@ -1,3 +1,4 @@
+export { parseBingAuth, resetBingSessionCache, type BingSession } from "./bing-session";
 export {
   YOUDAO_SENTENCE_MAX_CHUNK,
   classifyLookupText,
@@ -8,6 +9,7 @@ export {
   type TranslationDirection,
 } from "./classifier";
 export { FINGERTIP_CONFLICT_PLUGIN_ID, FingertipController, type FingertipHost } from "./controller";
+export { SentenceEngineError, type EngineErrorCode } from "./engine-http";
 export { FingertipPopover, calculateBestPosition, type FingertipPopoverOptions } from "./popover";
 export {
   translateSelection,
@@ -15,39 +17,37 @@ export {
   type TranslateSelectionOptions,
 } from "./router";
 export {
-  SentenceEngineError,
   cleanTranslationOutput,
-  parseBingAuth,
-  resetBingSessionCache,
   translateGoogle,
   translateMicrosoft,
   translateTencent,
   translateWithActiveService,
   translateYoudaoSentence,
   type ActiveServiceContext,
-  type EngineErrorCode,
   type SentenceTranslationResult,
 } from "./sentence-engines";
 export {
-  escapeSsml,
-  estimateCharIndexInChunk,
   fetchBingTtsAudio,
   getYoudaoAudioUrl,
   isPlaying,
-  rateToMultiplier,
-  resolveBingVoice,
   speakSmart,
   speakWithBingNeural,
   speakWithBrowser,
-  splitTextForBingTts,
-  splitTextForBingTtsWithOffsets,
   stopAll,
   stopAudio,
   stopSpeech,
+} from "./tts";
+export {
+  escapeSsml,
+  estimateCharIndexInChunk,
+  rateToMultiplier,
+  resolveBingVoice,
+  splitTextForBingTts,
+  splitTextForBingTtsWithOffsets,
   type BingTtsOptions,
   type TtsProgressEvent,
   type TtsTextChunk,
-} from "./tts";
+} from "./tts-chunker";
 export {
   FINGERTIP_DEFAULTS,
   FINGERTIP_MAX_SENTENCE_LENGTH,

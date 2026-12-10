@@ -1,28 +1,28 @@
-import type { RequestUrlParam, RequestUrlResponse } from "obsidian";
+import type { RequestUrlResponse } from "obsidian";
 import { SERVICES, type ServiceId, type ServiceProfile } from "../services/registry";
 import { serviceError, validateProfile } from "../services/validation";
-import { isRecord, requestWithAbort, safeReadJson } from "../shared";
+import { isRecord, safeReadJson } from "../shared";
+import { BING_EDGE_UA, getBingSession, parseBingAuth, resetBingSessionCache, type BingSession } from "./bing-session";
 import type { TranslationDirection } from "./classifier";
+import { SentenceEngineError, parseJsonResponse, requestWithTimeout, type EngineErrorCode } from "./engine-http";
 import type { FingertipSentenceEngine } from "./types";
+
+export { BING_EDGE_UA, SentenceEngineError, getBingSession, parseBingAuth, resetBingSessionCache };
+export type { BingSession, EngineErrorCode };
 
 const FREE_TIMEOUT_MS = 8000;
 const SERVICE_TIMEOUT_MS = 20000;
-const BING_TRANSLATOR_URL = "https://cn.bing.com/translator";
 const YOUDAO_JSONAPI_ENDPOINT = "https://dict.youdao.com/jsonapi_s";
 const GOOGLE_ENDPOINT = "https://translate.googleapis.com/translate_a/single";
 const GOOGLE_CLIENTS5_ENDPOINT = "https://clients5.google.com/translate_a/t";
 const TENCENT_ENDPOINT = "https://transmart.qq.com/api/imt";
 const YOUDAO_CHUNK_LIMIT = 480;
 
-export const BING_EDGE_UA =
-  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0";
 const EDGE_UA = BING_EDGE_UA;
 const CHROME_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
 
 const TENCENT_CLIENT_KEY = `browser-chrome-130.0.0-Windows_10-${Math.random().toString(36).slice(2, 10)}-${Date.now()}`;
-
-export type EngineErrorCode = "CANCEL" | "TIMEOUT" | "NETWORK" | "HTTP" | "BAD_RESPONSE" | "CONFIG";
 
 export interface SentenceTranslationResult {
   translation: string;
@@ -36,166 +36,6 @@ export interface ActiveServiceContext {
   profile: ServiceProfile;
   apiKey: string;
   configError?: string;
-}
-
-/**
- * Structured error thrown by sentence translation engines for clean routing and user-facing messaging.
- */
-export class SentenceEngineError extends Error {
-  readonly code: EngineErrorCode;
-  readonly status?: number;
-  readonly bingStatus?: number;
-  readonly serviceName?: string;
-  readonly userFacing?: boolean;
-
-  constructor(
-    code: EngineErrorCode,
-    message: string,
-    opts?: { status?: number; bingStatus?: number; serviceName?: string; userFacing?: boolean },
-  ) {
-    super(message);
-    this.name = "SentenceEngineError";
-    this.code = code;
-    this.status = opts?.status;
-    this.bingStatus = opts?.bingStatus;
-    this.serviceName = opts?.serviceName;
-    this.userFacing = opts?.userFacing;
-  }
-}
-
-export interface BingSession {
-  key: string;
-  token: string;
-  ig: string;
-  iid: string;
-  host: string;
-  exp: number;
-}
-
-let cachedBingSession: BingSession | null = null;
-let pendingBingSession: Promise<BingSession> | null = null;
-
-/**
- * Clears cached Microsoft Bing translator session state (primarily for unit tests).
- */
-export function resetBingSessionCache(): void {
-  cachedBingSession = null;
-  pendingBingSession = null;
-}
-
-async function requestWithTimeout(
-  params: RequestUrlParam,
-  opts: { timeoutMs: number; signal?: AbortSignal; serviceName: string },
-): Promise<RequestUrlResponse> {
-  return requestWithAbort(params, {
-    timeoutMs: opts.timeoutMs,
-    signal: opts.signal,
-    onAbortError: () => new SentenceEngineError("CANCEL", "已取消", { serviceName: opts.serviceName }),
-    onTimeoutError: () =>
-      new SentenceEngineError("TIMEOUT", `${opts.serviceName}请求超时`, {
-        serviceName: opts.serviceName,
-      }),
-    onNetworkError: () =>
-      new SentenceEngineError("NETWORK", `网络连不上 ${opts.serviceName}`, {
-        serviceName: opts.serviceName,
-      }),
-  });
-}
-
-function parseJsonResponse(res: RequestUrlResponse, serviceName: string): unknown {
-  const parsed = safeReadJson(res);
-  if (!parsed.ok) {
-    throw new SentenceEngineError("BAD_RESPONSE", `${serviceName}返回了无法识别的结果`, { serviceName });
-  }
-  return parsed.value;
-}
-
-function extractBingHost(html: string): string {
-  const canonicalMatch =
-    html.match(/<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']+)["']/i) ??
-    html.match(/<meta[^>]+property=["']og:url["'][^>]+content=["']([^"']+)["']/i);
-  if (canonicalMatch?.[1]) {
-    try {
-      const url = new URL(canonicalMatch[1]);
-      if (url.protocol === "https:" && (url.hostname === "bing.com" || url.hostname.endsWith(".bing.com"))) {
-        return url.host;
-      }
-    } catch {
-      // Fallback to cn.bing.com on invalid canonical URL.
-    }
-  }
-  return "cn.bing.com";
-}
-
-/**
- * Parses Bing Translator HTML page credentials (key, token, TTL, IG, IID) and regional host.
- */
-export function parseBingAuth(html: string, now = Date.now()): BingSession {
-  const abuse = html.match(/params_AbusePreventionHelper\s*=\s*\[\s*(\d+)\s*,\s*"([^"]+)"\s*,\s*(\d+)\s*\]/);
-  const ig = html.match(/IG\s*:\s*"([A-Fa-f0-9]+)"/);
-  const iid = html.match(/data-iid\s*=\s*"([^"]+)"/);
-
-  if (!abuse || !ig || !iid) {
-    throw new SentenceEngineError("BAD_RESPONSE", "微软翻译页面凭证解析失败", { serviceName: "微软翻译" });
-  }
-
-  const ttl = Number(abuse[3]);
-  const exp = now + Math.max(ttl - 60_000, 0);
-  return {
-    key: abuse[1],
-    token: abuse[2],
-    ig: ig[1],
-    iid: iid[1],
-    host: extractBingHost(html),
-    exp,
-  };
-}
-
-/**
- * Fetches and caches Bing Translator session credentials with concurrent request deduplication.
- */
-export async function getBingSession(force: boolean, signal?: AbortSignal): Promise<BingSession> {
-  const now = Date.now();
-  if (!force && cachedBingSession && cachedBingSession.exp > now + 15_000) {
-    return cachedBingSession;
-  }
-  if (!force && pendingBingSession) {
-    return pendingBingSession;
-  }
-
-  const task = (async () => {
-    const res = await requestWithTimeout(
-      {
-        url: BING_TRANSLATOR_URL,
-        method: "GET",
-        headers: {
-          "User-Agent": EDGE_UA,
-          Accept: "text/html,application/xhtml+xml",
-        },
-      },
-      { timeoutMs: FREE_TIMEOUT_MS, signal, serviceName: "微软翻译" },
-    );
-
-    if (res.status < 200 || res.status >= 300) {
-      throw new SentenceEngineError("HTTP", `微软翻译请求失败（HTTP ${res.status}）`, {
-        status: res.status,
-        serviceName: "微软翻译",
-      });
-    }
-
-    const session = parseBingAuth(res.text || "", Date.now());
-    cachedBingSession = session;
-    return session;
-  })();
-
-  pendingBingSession = task;
-  try {
-    return await task;
-  } finally {
-    if (pendingBingSession === task) {
-      pendingBingSession = null;
-    }
-  }
 }
 
 function parseMicrosoftBody(json: unknown): string {

@@ -1,48 +1,19 @@
 import { Notice, type App } from "obsidian";
 import type { PluginData } from "../data";
-import { displayAlias, getNote } from "../notes/model";
-import { pendingUpdates, updateVersionOf } from "../release-notes";
-import {
-  element,
-  getAppSetting,
-  setSelectOptions,
-  type InstalledManifestInfo,
-  type ManagementConfig,
-} from "../shared";
+import { pendingUpdates } from "../release-notes";
+import { getAppSetting, type InstalledManifestInfo, type ManagementConfig } from "../shared";
 import { PluginCardManager } from "./card-view";
-import { STATUS_OPTIONS, optionsSelect, sortSelect } from "./controls";
-import { ROW_SELECTOR, SIDE_SELECTOR, groupScopeStat, rowEnabled, sortPlugins } from "./model";
+import { cleanListParent, refreshListParent, type ListState } from "./list-toolbar";
+import { ROW_SELECTOR, SIDE_SELECTOR } from "./model";
+import { cleanSideParent, refreshSideParent, type SideItemMeta, type SideState } from "./sidebar-enhancer";
 import { ViewportLockController } from "./viewport-lock";
 
-export interface SideItemMeta {
-  order: string;
-  title: Element;
-  number: HTMLElement;
-  alias: HTMLElement;
-  haystack?: string;
-}
-
-export interface ListState {
-  toolbar: HTMLElement;
-  sort: { wrapper: HTMLElement; select: HTMLSelectElement };
-  search: HTMLInputElement;
-  statusSelect: { wrapper: HTMLElement; select: HTMLSelectElement };
-  groupFilter: { wrapper: HTMLElement; select: HTMLSelectElement };
-  statsTotal: HTMLElement;
-  statsEnabled: HTMLElement;
-  statsDisabled: HTMLElement;
-  statsUpdate: HTMLElement;
-  statButtons: HTMLElement[];
-  statsGroup: HTMLElement;
-  status: HTMLElement;
-  nativeSearch: Element | null | undefined;
-  items: Map<HTMLElement, { order: string }>;
-}
+export type { ListState, SideItemMeta, SideState };
 
 export interface DocumentState {
   win: Window;
   observer: MutationObserver | null;
-  sides: Map<HTMLElement, { filter: HTMLElement; input: HTMLInputElement; items: Map<HTMLElement, SideItemMeta> }>;
+  sides: Map<HTMLElement, SideState>;
   lists: Map<HTMLElement, ListState>;
   managementIds: Set<string>;
   viewport: ViewportLockController;
@@ -63,8 +34,8 @@ export interface ListEnhancerHost {
 }
 
 /**
- * Watches settings documents, injects the sidebar filter/numbering and plugin-list
- * toolbar (search, sort, status/group filters, stats), and coordinates PluginCardManager.
+ * Watches settings documents, coordinates sidebar and plugin-list enhancements,
+ * and delegates card DOM rendering to PluginCardManager.
  */
 export class PluginListEnhancer {
   documents = new Map<Document, DocumentState>();
@@ -271,302 +242,35 @@ export class PluginListEnhancer {
       this.scanManagementCatalog(added);
     }
 
+    const onSearchInput = () => this.refreshDocument(doc);
     for (const parent of sideParents) {
-      this.refreshSideParent(doc, state, parent, data, m.sidebarSort);
+      refreshSideParent(doc, state.sides, parent, {
+        data,
+        catalog: this.managementCatalog,
+        sidebarSort: m.sidebarSort,
+        onSearchInput,
+      });
     }
 
     for (const parent of lists) {
-      this.refreshListParent(doc, state, parent, data);
+      refreshListParent(doc, state.lists, parent, {
+        data,
+        catalog: this.managementCatalog,
+        updateIndex: this.updateIndex,
+        cards: this.cards,
+        onSearchInput,
+        onOpenGroupManager: () => this.host.openGroupManager(),
+        onUpdateManagement: (change) => void this.managementAction(() => this.host.saveManagement(change)),
+      });
     }
   }
 
-  private refreshSideParent(
-    doc: Document,
-    state: DocumentState,
-    parent: HTMLElement,
-    data: PluginData,
-    sidebarSort: string,
-  ): void {
-    let side = state.sides.get(parent);
-    if (!side) {
-      const filter = element(doc, "div", "pzn-side-search pzn-manager");
-      const input = element(doc, "input");
-      input.type = "search";
-      input.placeholder = "搜索插件…";
-      input.setAttribute("aria-label", "搜索侧栏插件");
-      const label = element(doc, "span", "pzn-sr-only", "搜索侧栏插件");
-      filter.append(label, input);
-      input.oninput = () => this.refreshDocument(doc);
-      side = { filter, input, items: new Map() };
-      state.sides.set(parent, side);
-    }
-    if (!side.filter.isConnected) parent.before(side.filter);
-    parent.classList.add("pzn-ordered");
-    const items = [...parent.children].filter((e): e is HTMLElement => e.hasAttribute("data-setting-id"));
-    for (const [item, old] of side.items) {
-      if (!items.includes(item)) {
-        old.alias.remove();
-        old.number.remove();
-        old.title.classList.remove("pzn-side-numbered");
-        item.style.order = old.order;
-        side.items.delete(item);
-      }
-    }
-    const sortable: Array<{ item: HTMLElement; name: string; ctime?: number | null; mtime?: number | null; index: number }> = [];
-    for (const [index, item] of items.entries()) {
-      const title = item.querySelector(".vertical-tab-nav-item-title") || item;
-      let saved = side.items.get(item);
-      if (!saved) {
-        const number = element(doc, "span", "pzn-side-number pzn-manager");
-        number.setAttribute("aria-label", "侧栏序号");
-        saved = { order: item.style.order, title, number, alias: element(doc, "span", "pzn-side-alias") };
-        side.items.set(item, saved);
-      }
-      if (saved.title !== title) saved.title.classList.remove("pzn-side-numbered");
-      saved.title = title;
-      title.classList.add("pzn-side-numbered");
-      if (!title.contains(saved.number)) title.prepend(saved.number);
-      if (!title.contains(saved.alias)) title.append(saved.alias);
-      const id = item.dataset.settingId || "";
-      const note = getNote(data, id);
-      const meta = this.managementCatalog.get(id);
-      const name =
-        meta?.name ||
-        [...title.childNodes]
-          .filter((n) => n.nodeType === 3)
-          .map((n) => n.textContent)
-          .join("")
-          .trim() ||
-        id;
-      const alias = displayAlias(note.alias, name);
-      if (saved.alias.textContent !== alias) saved.alias.textContent = alias;
-      saved.alias.hidden = !alias;
-      saved.haystack = `${name} ${alias} ${id}`.toLowerCase();
-      sortable.push({ item, name, ctime: meta?.ctime, mtime: meta?.mtime, index });
-    }
-    sortPlugins(sortable, sidebarSort).forEach(({ item }, index) => {
-      item.style.order = String(index);
-      side!.items.get(item)!.number.textContent = String(index + 1).padStart(2, "0");
-    });
-    const sideQuery = side.input.value.trim().toLowerCase();
-    for (const [item, saved] of side.items) {
-      item.classList.toggle("pzn-side-hidden", Boolean(sideQuery) && !(saved.haystack || "").includes(sideQuery));
-    }
-  }
-
-  private refreshListParent(doc: Document, state: DocumentState, parent: HTMLElement, data: PluginData): void {
-    const m = data.management;
-    let list = state.lists.get(parent);
-    if (!list) {
-      const root = parent.closest(".setting-group") || parent;
-      const nativeSearch = root.querySelector('input[type="search"]')?.closest(".search-input-container");
-      if (nativeSearch?.querySelector("input")?.value) return;
-      const toolbar = element(doc, "div", "pzn-manager pzn-list-toolbar");
-      const searchLabel = element(doc, "label", "pzn-list-search");
-      searchLabel.append(element(doc, "span", "pzn-sr-only", "搜索插件名称、中文别名"));
-      const search = element(doc, "input");
-      search.type = "search";
-      search.placeholder = "搜索插件名称、中文别名…";
-      searchLabel.append(search);
-      const controls = element(doc, "div", "pzn-list-controls");
-      const sort = sortSelect(doc, "排序");
-      const statusSelect = optionsSelect(doc, "状态", STATUS_OPTIONS);
-      const groupFilter = optionsSelect(doc, "分组", [["all", "全部分组"]]);
-      const manage = element(doc, "button", "pzn-manage-groups", "管理分组");
-      manage.type = "button";
-      manage.onclick = () => this.host.openGroupManager();
-      controls.append(sort.wrapper, statusSelect.wrapper, groupFilter.wrapper, manage);
-      toolbar.append(searchLabel, controls);
-      const stats = element(doc, "div", "pzn-list-stats");
-      const statLabel = (cls: string, filter: string, title: string) => {
-        const label = element(doc, "span", `pzn-stat pzn-stat-filter ${cls}`);
-        label.dataset.statusFilter = filter;
-        label.title = title;
-        label.setAttribute("role", "button");
-        label.tabIndex = 0;
-        label.setAttribute("aria-pressed", "false");
-        const activate = () =>
-          void this.managementAction(() =>
-            this.host.saveManagement((v) => ({
-              ...v,
-              statusFilter: filter,
-            })),
-          );
-        label.addEventListener("click", activate);
-        label.addEventListener("keydown", (event) => {
-          if (event.key === "Enter" || event.key === " ") {
-            event.preventDefault();
-            activate();
-          }
-        });
-        return label;
-      };
-      const statsTotal = statLabel("pzn-stat-total", "all", "显示全部插件");
-      const statsEnabled = statLabel("pzn-stat-enabled", "enabled", "只显示已启用的插件");
-      const statsDisabled = statLabel("pzn-stat-disabled", "disabled", "只显示已禁用的插件");
-      const statsUpdate = statLabel("pzn-stat-update", "update", "只显示待更新的插件");
-      const statButtons = [statsTotal, statsEnabled, statsDisabled, statsUpdate];
-      const statsGroup = element(doc, "span", "pzn-stat pzn-stat-group");
-      stats.append(...statButtons, statsGroup);
-      const status = element(doc, "div", "pzn-manager pzn-list-status");
-      status.setAttribute("role", "status");
-      toolbar.append(stats, status);
-      list = {
-        toolbar,
-        sort,
-        search,
-        statusSelect,
-        groupFilter,
-        statsTotal,
-        statsEnabled,
-        statsDisabled,
-        statsUpdate,
-        statButtons,
-        statsGroup,
-        status,
-        nativeSearch,
-        items: new Map(),
-      };
-      state.lists.set(parent, list);
-      search.oninput = () => this.refreshDocument(doc);
-      sort.select.onchange = () =>
-        void this.managementAction(() => this.host.saveManagement((v) => ({ ...v, listSort: sort.select.value })));
-      statusSelect.select.onchange = () =>
-        void this.managementAction(() =>
-          this.host.saveManagement((v) => ({
-            ...v,
-            statusFilter: statusSelect.select.value,
-          })),
-        );
-      groupFilter.select.onchange = () =>
-        void this.managementAction(() =>
-          this.host.saveManagement((v) => ({ ...v, groupFilter: groupFilter.select.value })),
-        );
-    }
-    if (!parent.contains(list.toolbar)) parent.prepend(list.toolbar);
-    list.nativeSearch?.classList.add("pzn-native-search");
-    parent.classList.add("pzn-ordered", "pzn-plugin-list");
-    list.sort.select.value = m.listSort;
-    const updates = this.updateIndex || Object.create(null);
-    const rows = [...parent.children].filter((e): e is HTMLElement => e.matches(ROW_SELECTOR));
-    const updateVersions = new Map<HTMLElement, string>();
-    for (const row of rows) {
-      const version = updateVersionOf(row, updates);
-      if (version) updateVersions.set(row, version);
-    }
-    setSelectOptions(list.statusSelect.select, [
-      ["all", "全部"],
-      ["enabled", `已启用 ${rows.filter((row) => rowEnabled(row)).length}`],
-      ["disabled", `已禁用 ${rows.filter((row) => !rowEnabled(row)).length}`],
-      ["update", updateVersions.size > 0 ? `待更新 ${updateVersions.size}` : "待更新"],
-    ]);
-    list.statusSelect.select.value = m.statusFilter;
-    for (const button of list.statButtons) {
-      const active = button.dataset.statusFilter === m.statusFilter;
-      button.classList.toggle("is-active", active);
-      button.setAttribute("aria-pressed", active ? "true" : "false");
-    }
-    setSelectOptions(list.groupFilter.select, [
-      ["all", "全部分组"],
-      ["", "未分组"],
-      ...m.groups.map((g): [string, string] => [g.id, g.name]),
-    ]);
-    list.groupFilter.select.value = m.groupFilter;
-    for (const [row, saved] of list.items) {
-      if (!rows.includes(row)) {
-        row.style.order = saved.order;
-        row.classList.remove("pzn-row-hidden");
-        list.items.delete(row);
-      }
-    }
-    let enabledCount = 0;
-    for (const row of rows) if (rowEnabled(row)) enabledCount += 1;
-    list.statsTotal.textContent = `总计 ${rows.length}`;
-    list.statsEnabled.textContent = `启用 ${enabledCount}`;
-    list.statsDisabled.textContent = `禁用 ${rows.length - enabledCount}`;
-    list.statsUpdate.textContent = `待更新 ${updateVersions.size}`;
-    list.statsUpdate.hidden = updateVersions.size === 0;
-    const scope = groupScopeStat(
-      m,
-      rows.map((row) => row.dataset.pluginId || ""),
-    );
-    list.statsGroup.hidden = !scope;
-    list.statsGroup.textContent = scope ? `${scope.name} · ${scope.count}` : "";
-    list.statsGroup.title = scope ? `当前分组：${scope.name}，共 ${scope.count} 个插件` : "";
-
-    const query = list.search.value.trim().toLowerCase();
-    const statusOk = (row: HTMLElement) => {
-      if (m.statusFilter === "all") return true;
-      if (m.statusFilter === "update") return updateVersions.has(row);
-      return m.statusFilter === "enabled" ? rowEnabled(row) : !rowEnabled(row);
-    };
-    const matchesQuery = (item: { row: HTMLElement; id: string; name: string }) => {
-      if (!query) return true;
-      const alias = getNote(data, item.id).alias || "";
-      const description = this.cards.mounts.get(item.row)?.description?.textContent || "";
-      return `${item.name} ${alias} ${description}`.toLowerCase().includes(query);
-    };
-    const sortable = rows.map((row, index) => {
-      if (!list!.items.has(row)) list!.items.set(row, { order: row.style.order });
-      const id = row.dataset.pluginId || "";
-      const mount = this.cards.mounts.get(row);
-      const meta = this.managementCatalog.get(id);
-      return { row, id, name: meta?.name || mount?.originalName || id, ctime: meta?.ctime, mtime: meta?.mtime, index };
-    });
-    const sorted = sortPlugins(sortable, m.listSort);
-    const scoped = m.groupFilter === "all" ? null : m.groupFilter;
-    const inGroup = (item: { id: string }) => scoped === null || (m.assignments[item.id] || "") === scoped;
-    const found = new Set(sorted.filter((item) => inGroup(item) && statusOk(item.row) && matchesQuery(item)));
-    const matches = found.size;
-    let order = 0;
-    let visibleIndex = 0;
-    for (const item of sorted) {
-      item.row.style.order = String(order++);
-      const visible = found.has(item);
-      item.row.classList.toggle("pzn-row-hidden", !visible);
-      const number = this.cards.mounts.get(item.row)?.number;
-      if (number) {
-        number.hidden = !visible;
-        if (visible) number.textContent = String(++visibleIndex).padStart(2, "0");
-      }
-    }
-    let message = "";
-    if (matches === 0) {
-      message =
-        m.statusFilter === "update" && updateVersions.size === 0
-          ? "没有检测到待更新的插件。点上方「检查更新」拉取最新版本信息。"
-          : "没有找到匹配的插件。";
-    } else if (["new", "old"].includes(m.listSort)) {
-      message = "按插件文件更新时间排序；时间未知的插件置后。重新安装或手动覆盖插件文件会刷新该时间。";
-    } else if (m.statusFilter === "update") {
-      message = `${updateVersions.size} 个插件有新版本，点卡片上的「更新」按钮即可升级。`;
-    }
-    list.status.textContent = message;
-    list.status.hidden = !message;
-  }
-
-  cleanSide(parent: HTMLElement, side: DocumentState["sides"] extends Map<HTMLElement, infer V> ? V : never): void {
-    parent.classList.remove("pzn-ordered");
-    side.filter.remove();
-    for (const [item, saved] of side.items) {
-      saved.alias.remove();
-      saved.number.remove();
-      saved.title.classList.remove("pzn-side-numbered");
-      item.classList.remove("pzn-side-hidden");
-      item.style.order = saved.order;
-    }
+  cleanSide(parent: HTMLElement, side: SideState): void {
+    cleanSideParent(parent, side);
   }
 
   cleanList(parent: HTMLElement, list: ListState): void {
-    parent.classList.remove("pzn-ordered", "pzn-plugin-list");
-    list.toolbar.remove();
-    list.nativeSearch?.classList.remove("pzn-native-search");
-    for (const [row, saved] of list.items) {
-      row.style.order = saved.order;
-      row.classList.remove("pzn-row-hidden");
-      const number = this.cards.mounts.get(row)?.number;
-      if (number) number.hidden = true;
-    }
+    cleanListParent(parent, list, this.cards);
   }
 
   unwatchDocument(doc: Document): void {

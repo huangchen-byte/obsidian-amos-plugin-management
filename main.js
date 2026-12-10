@@ -134,6 +134,12 @@ function element(doc, tag, className = "", text = "") {
   if (text) node.textContent = text;
   return node;
 }
+function createButton(doc, text, onClick, className = "") {
+  const button = element(doc, "button", className, text);
+  button.type = "button";
+  button.addEventListener("click", onClick);
+  return button;
+}
 function setSelectOptions(select, options) {
   select.replaceChildren();
   for (const [value, text] of options) {
@@ -1213,6 +1219,121 @@ var DataStore = class {
   }
 };
 
+// src/fingertip/engine-http.ts
+var SentenceEngineError = class extends Error {
+  code;
+  status;
+  bingStatus;
+  serviceName;
+  userFacing;
+  constructor(code, message, opts) {
+    super(message);
+    this.name = "SentenceEngineError";
+    this.code = code;
+    this.status = opts?.status;
+    this.bingStatus = opts?.bingStatus;
+    this.serviceName = opts?.serviceName;
+    this.userFacing = opts?.userFacing;
+  }
+};
+async function requestWithTimeout(params, opts) {
+  return requestWithAbort(params, {
+    timeoutMs: opts.timeoutMs,
+    signal: opts.signal,
+    onAbortError: () => new SentenceEngineError("CANCEL", "\u5DF2\u53D6\u6D88", { serviceName: opts.serviceName }),
+    onTimeoutError: () => new SentenceEngineError("TIMEOUT", `${opts.serviceName}\u8BF7\u6C42\u8D85\u65F6`, {
+      serviceName: opts.serviceName
+    }),
+    onNetworkError: () => new SentenceEngineError("NETWORK", `\u7F51\u7EDC\u8FDE\u4E0D\u4E0A ${opts.serviceName}`, {
+      serviceName: opts.serviceName
+    })
+  });
+}
+function parseJsonResponse(res, serviceName) {
+  const parsed = safeReadJson(res);
+  if (!parsed.ok) {
+    throw new SentenceEngineError("BAD_RESPONSE", `${serviceName}\u8FD4\u56DE\u4E86\u65E0\u6CD5\u8BC6\u522B\u7684\u7ED3\u679C`, { serviceName });
+  }
+  return parsed.value;
+}
+
+// src/fingertip/bing-session.ts
+var BING_TRANSLATOR_URL = "https://cn.bing.com/translator";
+var BING_SESSION_TIMEOUT_MS = 8e3;
+var BING_EDGE_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0";
+var cachedBingSession = null;
+var pendingBingSession = null;
+function extractBingHost(html) {
+  const canonicalMatch = html.match(/<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']+)["']/i) ?? html.match(/<meta[^>]+property=["']og:url["'][^>]+content=["']([^"']+)["']/i);
+  if (canonicalMatch?.[1]) {
+    try {
+      const url = new URL(canonicalMatch[1]);
+      if (url.protocol === "https:" && (url.hostname === "bing.com" || url.hostname.endsWith(".bing.com"))) {
+        return url.host;
+      }
+    } catch {
+    }
+  }
+  return "cn.bing.com";
+}
+function parseBingAuth(html, now = Date.now()) {
+  const abuse = html.match(/params_AbusePreventionHelper\s*=\s*\[\s*(\d+)\s*,\s*"([^"]+)"\s*,\s*(\d+)\s*\]/);
+  const ig = html.match(/IG\s*:\s*"([A-Fa-f0-9]+)"/);
+  const iid = html.match(/data-iid\s*=\s*"([^"]+)"/);
+  if (!abuse || !ig || !iid) {
+    throw new SentenceEngineError("BAD_RESPONSE", "\u5FAE\u8F6F\u7FFB\u8BD1\u9875\u9762\u51ED\u8BC1\u89E3\u6790\u5931\u8D25", { serviceName: "\u5FAE\u8F6F\u7FFB\u8BD1" });
+  }
+  const ttl = Number(abuse[3]);
+  const exp = now + Math.max(ttl - 6e4, 0);
+  return {
+    key: abuse[1],
+    token: abuse[2],
+    ig: ig[1],
+    iid: iid[1],
+    host: extractBingHost(html),
+    exp
+  };
+}
+async function getBingSession(force, signal) {
+  const now = Date.now();
+  if (!force && cachedBingSession && cachedBingSession.exp > now + 15e3) {
+    return cachedBingSession;
+  }
+  if (!force && pendingBingSession) {
+    return pendingBingSession;
+  }
+  const task = (async () => {
+    const res = await requestWithTimeout(
+      {
+        url: BING_TRANSLATOR_URL,
+        method: "GET",
+        headers: {
+          "User-Agent": BING_EDGE_UA,
+          Accept: "text/html,application/xhtml+xml"
+        }
+      },
+      { timeoutMs: BING_SESSION_TIMEOUT_MS, signal, serviceName: "\u5FAE\u8F6F\u7FFB\u8BD1" }
+    );
+    if (res.status < 200 || res.status >= 300) {
+      throw new SentenceEngineError("HTTP", `\u5FAE\u8F6F\u7FFB\u8BD1\u8BF7\u6C42\u5931\u8D25\uFF08HTTP ${res.status}\uFF09`, {
+        status: res.status,
+        serviceName: "\u5FAE\u8F6F\u7FFB\u8BD1"
+      });
+    }
+    const session = parseBingAuth(res.text || "", Date.now());
+    cachedBingSession = session;
+    return session;
+  })();
+  pendingBingSession = task;
+  try {
+    return await task;
+  } finally {
+    if (pendingBingSession === task) {
+      pendingBingSession = null;
+    }
+  }
+}
+
 // src/fingertip/classifier.ts
 var YOUDAO_SENTENCE_MAX_CHUNK = 500;
 var CJK_TEST_RE = /[\u3400-\u9fff\uf900-\ufaff]/;
@@ -1248,20 +1369,9 @@ function isYoudaoSentenceEligible(text) {
 // src/fingertip/controller.ts
 var import_obsidian4 = require("obsidian");
 
-// src/fingertip/popover.ts
+// src/fingertip/popover-highlighter.ts
 var SPEAKER_ICON_PATH = "M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z";
-function calculateBestPosition(viewport, popupSize, clickPos, offsetY = 10) {
-  let x = clickPos.x - popupSize.w / 2;
-  let y = clickPos.y - popupSize.h - offsetY;
-  if (x < 10) x = 10;
-  if (x + popupSize.w > viewport.w - 10) {
-    x = Math.max(10, viewport.w - popupSize.w - 10);
-  }
-  if (y < 10) {
-    y = clickPos.y + 24;
-  }
-  return { x, y };
-}
+var TTS_TOKEN_RE = /([A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*|[\u3400-\u9fff\uf900-\ufaff]|\s+|[^\sA-Za-z0-9\u3400-\u9fff\uf900-\ufaff])/g;
 function createSpeakerIcon(doc, size) {
   const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("class", "tts-icon-speaker");
@@ -1316,7 +1426,6 @@ function createCopyIcon(doc) {
   svg.append(rect, path);
   return svg;
 }
-var TTS_TOKEN_RE = /([A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*|[\u3400-\u9fff\uf900-\ufaff]|\s+|[^\sA-Za-z0-9\u3400-\u9fff\uf900-\ufaff])/g;
 function appendHighlightTokens(doc, target, text, baseOffset, tokens) {
   TTS_TOKEN_RE.lastIndex = 0;
   let match;
@@ -1437,6 +1546,20 @@ function appendPhoneticItem(doc, parent, tagName, className, text, accent, phone
   );
   container.append(accentSpan, textSpan, ttsBtn);
   parent.appendChild(container);
+}
+
+// src/fingertip/popover.ts
+function calculateBestPosition(viewport, popupSize, clickPos, offsetY = 10) {
+  let x = clickPos.x - popupSize.w / 2;
+  let y = clickPos.y - popupSize.h - offsetY;
+  if (x < 10) x = 10;
+  if (x + popupSize.w > viewport.w - 10) {
+    x = Math.max(10, viewport.w - popupSize.w - 10);
+  }
+  if (y < 10) {
+    y = clickPos.y + 24;
+  }
+  return { x, y };
 }
 var FingertipPopover = class {
   popover = null;
@@ -1790,124 +1913,14 @@ var FingertipPopover = class {
 // src/fingertip/sentence-engines.ts
 var FREE_TIMEOUT_MS = 8e3;
 var SERVICE_TIMEOUT_MS = 2e4;
-var BING_TRANSLATOR_URL = "https://cn.bing.com/translator";
 var YOUDAO_JSONAPI_ENDPOINT = "https://dict.youdao.com/jsonapi_s";
 var GOOGLE_ENDPOINT = "https://translate.googleapis.com/translate_a/single";
 var GOOGLE_CLIENTS5_ENDPOINT = "https://clients5.google.com/translate_a/t";
 var TENCENT_ENDPOINT = "https://transmart.qq.com/api/imt";
 var YOUDAO_CHUNK_LIMIT = 480;
-var BING_EDGE_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0";
 var EDGE_UA = BING_EDGE_UA;
 var CHROME_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
 var TENCENT_CLIENT_KEY = `browser-chrome-130.0.0-Windows_10-${Math.random().toString(36).slice(2, 10)}-${Date.now()}`;
-var SentenceEngineError = class extends Error {
-  code;
-  status;
-  bingStatus;
-  serviceName;
-  userFacing;
-  constructor(code, message, opts) {
-    super(message);
-    this.name = "SentenceEngineError";
-    this.code = code;
-    this.status = opts?.status;
-    this.bingStatus = opts?.bingStatus;
-    this.serviceName = opts?.serviceName;
-    this.userFacing = opts?.userFacing;
-  }
-};
-var cachedBingSession = null;
-var pendingBingSession = null;
-async function requestWithTimeout(params, opts) {
-  return requestWithAbort(params, {
-    timeoutMs: opts.timeoutMs,
-    signal: opts.signal,
-    onAbortError: () => new SentenceEngineError("CANCEL", "\u5DF2\u53D6\u6D88", { serviceName: opts.serviceName }),
-    onTimeoutError: () => new SentenceEngineError("TIMEOUT", `${opts.serviceName}\u8BF7\u6C42\u8D85\u65F6`, {
-      serviceName: opts.serviceName
-    }),
-    onNetworkError: () => new SentenceEngineError("NETWORK", `\u7F51\u7EDC\u8FDE\u4E0D\u4E0A ${opts.serviceName}`, {
-      serviceName: opts.serviceName
-    })
-  });
-}
-function parseJsonResponse(res, serviceName) {
-  const parsed = safeReadJson(res);
-  if (!parsed.ok) {
-    throw new SentenceEngineError("BAD_RESPONSE", `${serviceName}\u8FD4\u56DE\u4E86\u65E0\u6CD5\u8BC6\u522B\u7684\u7ED3\u679C`, { serviceName });
-  }
-  return parsed.value;
-}
-function extractBingHost(html) {
-  const canonicalMatch = html.match(/<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']+)["']/i) ?? html.match(/<meta[^>]+property=["']og:url["'][^>]+content=["']([^"']+)["']/i);
-  if (canonicalMatch?.[1]) {
-    try {
-      const url = new URL(canonicalMatch[1]);
-      if (url.protocol === "https:" && (url.hostname === "bing.com" || url.hostname.endsWith(".bing.com"))) {
-        return url.host;
-      }
-    } catch {
-    }
-  }
-  return "cn.bing.com";
-}
-function parseBingAuth(html, now = Date.now()) {
-  const abuse = html.match(/params_AbusePreventionHelper\s*=\s*\[\s*(\d+)\s*,\s*"([^"]+)"\s*,\s*(\d+)\s*\]/);
-  const ig = html.match(/IG\s*:\s*"([A-Fa-f0-9]+)"/);
-  const iid = html.match(/data-iid\s*=\s*"([^"]+)"/);
-  if (!abuse || !ig || !iid) {
-    throw new SentenceEngineError("BAD_RESPONSE", "\u5FAE\u8F6F\u7FFB\u8BD1\u9875\u9762\u51ED\u8BC1\u89E3\u6790\u5931\u8D25", { serviceName: "\u5FAE\u8F6F\u7FFB\u8BD1" });
-  }
-  const ttl = Number(abuse[3]);
-  const exp = now + Math.max(ttl - 6e4, 0);
-  return {
-    key: abuse[1],
-    token: abuse[2],
-    ig: ig[1],
-    iid: iid[1],
-    host: extractBingHost(html),
-    exp
-  };
-}
-async function getBingSession(force, signal) {
-  const now = Date.now();
-  if (!force && cachedBingSession && cachedBingSession.exp > now + 15e3) {
-    return cachedBingSession;
-  }
-  if (!force && pendingBingSession) {
-    return pendingBingSession;
-  }
-  const task = (async () => {
-    const res = await requestWithTimeout(
-      {
-        url: BING_TRANSLATOR_URL,
-        method: "GET",
-        headers: {
-          "User-Agent": EDGE_UA,
-          Accept: "text/html,application/xhtml+xml"
-        }
-      },
-      { timeoutMs: FREE_TIMEOUT_MS, signal, serviceName: "\u5FAE\u8F6F\u7FFB\u8BD1" }
-    );
-    if (res.status < 200 || res.status >= 300) {
-      throw new SentenceEngineError("HTTP", `\u5FAE\u8F6F\u7FFB\u8BD1\u8BF7\u6C42\u5931\u8D25\uFF08HTTP ${res.status}\uFF09`, {
-        status: res.status,
-        serviceName: "\u5FAE\u8F6F\u7FFB\u8BD1"
-      });
-    }
-    const session = parseBingAuth(res.text || "", Date.now());
-    cachedBingSession = session;
-    return session;
-  })();
-  pendingBingSession = task;
-  try {
-    return await task;
-  } finally {
-    if (pendingBingSession === task) {
-      pendingBingSession = null;
-    }
-  }
-}
 function parseMicrosoftBody(json) {
   if (isRecord(json) && typeof json.statusCode === "number" && json.statusCode !== 200) {
     const mappedStatus = json.statusCode === 205 ? 401 : json.statusCode;
@@ -2711,101 +2724,9 @@ async function translateSelection(text, options) {
 
 // src/fingertip/tts.ts
 var import_obsidian3 = require("obsidian");
+
+// src/fingertip/tts-chunker.ts
 var BING_TTS_MAX_CHARS = 140;
-var currentAudio = null;
-var currentObjectUrl = null;
-var lastSpeechWin;
-var playbackSeq = 0;
-var activeLoadingDone = null;
-var activeProgressDone = null;
-var activeTickerStop = null;
-function clearLoadingState() {
-  const done = activeLoadingDone;
-  activeLoadingDone = null;
-  done?.();
-}
-function clearProgressState() {
-  const stopTicker = activeTickerStop;
-  activeTickerStop = null;
-  stopTicker?.();
-  const done = activeProgressDone;
-  activeProgressDone = null;
-  done?.();
-}
-function beginProgressState(onProgress) {
-  clearProgressState();
-  if (!onProgress) {
-    return {
-      emitStart: () => {
-      },
-      emitProgress: () => {
-      },
-      finish: () => {
-      }
-    };
-  }
-  let active = true;
-  let started = false;
-  const finish = () => {
-    if (!active) return;
-    active = false;
-    if (activeProgressDone === finish) {
-      activeProgressDone = null;
-    }
-    const stopTicker = activeTickerStop;
-    activeTickerStop = null;
-    stopTicker?.();
-    onProgress({ phase: "end", charIndex: 0 });
-  };
-  activeProgressDone = finish;
-  return {
-    emitStart: () => {
-      if (!active || started) return;
-      started = true;
-      onProgress({ phase: "start", charIndex: 0 });
-    },
-    emitProgress: (charIndex) => {
-      if (!active) return;
-      if (!started) {
-        started = true;
-        onProgress({ phase: "start", charIndex: 0 });
-      }
-      onProgress({ phase: "progress", charIndex });
-    },
-    finish
-  };
-}
-function beginLoadingState(onLoadingChange) {
-  clearLoadingState();
-  if (!onLoadingChange) return () => {
-  };
-  let active = true;
-  const finish = () => {
-    if (!active) return;
-    active = false;
-    if (activeLoadingDone === finish) {
-      activeLoadingDone = null;
-    }
-    onLoadingChange(false);
-  };
-  activeLoadingDone = finish;
-  onLoadingChange(true);
-  return finish;
-}
-function resolveWin(targetWin) {
-  if (targetWin) return targetWin;
-  return typeof window !== "undefined" ? window : void 0;
-}
-function revokeCurrentUrl(targetWin) {
-  if (!currentObjectUrl) return;
-  const urlToRevoke = currentObjectUrl;
-  currentObjectUrl = null;
-  const urlApi = resolveWin(targetWin)?.URL ?? (typeof URL !== "undefined" ? URL : void 0);
-  try {
-    urlApi?.revokeObjectURL?.(urlToRevoke);
-  } catch {
-  }
-}
 function escapeSsml(text) {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
 }
@@ -2994,6 +2915,102 @@ function resolveBingVoice(text, accent = "us", options) {
     lang: "en-US",
     voice: options?.bingVoiceEnUs ?? FINGERTIP_DEFAULTS.bingVoiceEnUs
   };
+}
+
+// src/fingertip/tts.ts
+var currentAudio = null;
+var currentObjectUrl = null;
+var lastSpeechWin;
+var playbackSeq = 0;
+var activeLoadingDone = null;
+var activeProgressDone = null;
+var activeTickerStop = null;
+function clearLoadingState() {
+  const done = activeLoadingDone;
+  activeLoadingDone = null;
+  done?.();
+}
+function clearProgressState() {
+  const stopTicker = activeTickerStop;
+  activeTickerStop = null;
+  stopTicker?.();
+  const done = activeProgressDone;
+  activeProgressDone = null;
+  done?.();
+}
+function beginProgressState(onProgress) {
+  clearProgressState();
+  if (!onProgress) {
+    return {
+      emitStart: () => {
+      },
+      emitProgress: () => {
+      },
+      finish: () => {
+      }
+    };
+  }
+  let active = true;
+  let started = false;
+  const finish = () => {
+    if (!active) return;
+    active = false;
+    if (activeProgressDone === finish) {
+      activeProgressDone = null;
+    }
+    const stopTicker = activeTickerStop;
+    activeTickerStop = null;
+    stopTicker?.();
+    onProgress({ phase: "end", charIndex: 0 });
+  };
+  activeProgressDone = finish;
+  return {
+    emitStart: () => {
+      if (!active || started) return;
+      started = true;
+      onProgress({ phase: "start", charIndex: 0 });
+    },
+    emitProgress: (charIndex) => {
+      if (!active) return;
+      if (!started) {
+        started = true;
+        onProgress({ phase: "start", charIndex: 0 });
+      }
+      onProgress({ phase: "progress", charIndex });
+    },
+    finish
+  };
+}
+function beginLoadingState(onLoadingChange) {
+  clearLoadingState();
+  if (!onLoadingChange) return () => {
+  };
+  let active = true;
+  const finish = () => {
+    if (!active) return;
+    active = false;
+    if (activeLoadingDone === finish) {
+      activeLoadingDone = null;
+    }
+    onLoadingChange(false);
+  };
+  activeLoadingDone = finish;
+  onLoadingChange(true);
+  return finish;
+}
+function resolveWin(targetWin) {
+  if (targetWin) return targetWin;
+  return typeof window !== "undefined" ? window : void 0;
+}
+function revokeCurrentUrl(targetWin) {
+  if (!currentObjectUrl) return;
+  const urlToRevoke = currentObjectUrl;
+  currentObjectUrl = null;
+  const urlApi = resolveWin(targetWin)?.URL ?? (typeof URL !== "undefined" ? URL : void 0);
+  try {
+    urlApi?.revokeObjectURL?.(urlToRevoke);
+  } catch {
+  }
 }
 async function fetchBingTtsAudio(chunk, params) {
   const once = async (forceRefresh, retryOn5xx) => {
@@ -4308,6 +4325,269 @@ var GroupManager = class extends import_obsidian8.Modal {
 // src/management/list-enhancer.ts
 var import_obsidian9 = require("obsidian");
 
+// src/management/list-toolbar.ts
+function createListState(doc, parent, ctx) {
+  const root = parent.closest(".setting-group") || parent;
+  const nativeSearch = root.querySelector('input[type="search"]')?.closest(".search-input-container");
+  if (nativeSearch?.querySelector("input")?.value) return null;
+  const toolbar = element(doc, "div", "pzn-manager pzn-list-toolbar");
+  const searchLabel = element(doc, "label", "pzn-list-search");
+  searchLabel.append(element(doc, "span", "pzn-sr-only", "\u641C\u7D22\u63D2\u4EF6\u540D\u79F0\u3001\u4E2D\u6587\u522B\u540D"));
+  const search = element(doc, "input");
+  search.type = "search";
+  search.placeholder = "\u641C\u7D22\u63D2\u4EF6\u540D\u79F0\u3001\u4E2D\u6587\u522B\u540D\u2026";
+  searchLabel.append(search);
+  const controls = element(doc, "div", "pzn-list-controls");
+  const sort = sortSelect(doc, "\u6392\u5E8F");
+  const statusSelect = optionsSelect(doc, "\u72B6\u6001", STATUS_OPTIONS);
+  const groupFilter = optionsSelect(doc, "\u5206\u7EC4", [["all", "\u5168\u90E8\u5206\u7EC4"]]);
+  const manage = element(doc, "button", "pzn-manage-groups", "\u7BA1\u7406\u5206\u7EC4");
+  manage.type = "button";
+  manage.onclick = ctx.onOpenGroupManager;
+  controls.append(sort.wrapper, statusSelect.wrapper, groupFilter.wrapper, manage);
+  toolbar.append(searchLabel, controls);
+  const stats = element(doc, "div", "pzn-list-stats");
+  const statLabel = (cls, filter, title) => {
+    const label = element(doc, "span", `pzn-stat pzn-stat-filter ${cls}`);
+    label.dataset.statusFilter = filter;
+    label.title = title;
+    label.setAttribute("role", "button");
+    label.tabIndex = 0;
+    label.setAttribute("aria-pressed", "false");
+    const activate = () => ctx.onUpdateManagement((v) => ({ ...v, statusFilter: filter }));
+    label.addEventListener("click", activate);
+    label.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        activate();
+      }
+    });
+    return label;
+  };
+  const statsTotal = statLabel("pzn-stat-total", "all", "\u663E\u793A\u5168\u90E8\u63D2\u4EF6");
+  const statsEnabled = statLabel("pzn-stat-enabled", "enabled", "\u53EA\u663E\u793A\u5DF2\u542F\u7528\u7684\u63D2\u4EF6");
+  const statsDisabled = statLabel("pzn-stat-disabled", "disabled", "\u53EA\u663E\u793A\u5DF2\u7981\u7528\u7684\u63D2\u4EF6");
+  const statsUpdate = statLabel("pzn-stat-update", "update", "\u53EA\u663E\u793A\u5F85\u66F4\u65B0\u7684\u63D2\u4EF6");
+  const statButtons = [statsTotal, statsEnabled, statsDisabled, statsUpdate];
+  const statsGroup = element(doc, "span", "pzn-stat pzn-stat-group");
+  stats.append(...statButtons, statsGroup);
+  const status = element(doc, "div", "pzn-manager pzn-list-status");
+  status.setAttribute("role", "status");
+  toolbar.append(stats, status);
+  search.oninput = ctx.onSearchInput;
+  sort.select.onchange = () => ctx.onUpdateManagement((v) => ({ ...v, listSort: sort.select.value }));
+  statusSelect.select.onchange = () => ctx.onUpdateManagement((v) => ({ ...v, statusFilter: statusSelect.select.value }));
+  groupFilter.select.onchange = () => ctx.onUpdateManagement((v) => ({ ...v, groupFilter: groupFilter.select.value }));
+  return {
+    toolbar,
+    sort,
+    search,
+    statusSelect,
+    groupFilter,
+    statsTotal,
+    statsEnabled,
+    statsDisabled,
+    statsUpdate,
+    statButtons,
+    statsGroup,
+    status,
+    nativeSearch,
+    items: /* @__PURE__ */ new Map()
+  };
+}
+function refreshListParent(doc, lists, parent, ctx) {
+  const { data: data2, catalog, cards } = ctx;
+  const m = data2.management;
+  let list2 = lists.get(parent);
+  if (!list2) {
+    const created = createListState(doc, parent, ctx);
+    if (!created) return;
+    list2 = created;
+    lists.set(parent, list2);
+  }
+  if (!parent.contains(list2.toolbar)) parent.prepend(list2.toolbar);
+  list2.nativeSearch?.classList.add("pzn-native-search");
+  parent.classList.add("pzn-ordered", "pzn-plugin-list");
+  list2.sort.select.value = m.listSort;
+  const updates = ctx.updateIndex || /* @__PURE__ */ Object.create(null);
+  const rows = [...parent.children].filter((e) => e.matches(ROW_SELECTOR));
+  const updateVersions = /* @__PURE__ */ new Map();
+  let enabledCount = 0;
+  for (const row of rows) {
+    if (rowEnabled(row)) enabledCount += 1;
+    const version2 = updateVersionOf(row, updates);
+    if (version2) updateVersions.set(row, version2);
+  }
+  setSelectOptions(list2.statusSelect.select, [
+    ["all", "\u5168\u90E8"],
+    ["enabled", `\u5DF2\u542F\u7528 ${enabledCount}`],
+    ["disabled", `\u5DF2\u7981\u7528 ${rows.length - enabledCount}`],
+    ["update", updateVersions.size > 0 ? `\u5F85\u66F4\u65B0 ${updateVersions.size}` : "\u5F85\u66F4\u65B0"]
+  ]);
+  list2.statusSelect.select.value = m.statusFilter;
+  for (const button of list2.statButtons) {
+    const active = button.dataset.statusFilter === m.statusFilter;
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-pressed", active ? "true" : "false");
+  }
+  setSelectOptions(list2.groupFilter.select, [
+    ["all", "\u5168\u90E8\u5206\u7EC4"],
+    ["", "\u672A\u5206\u7EC4"],
+    ...m.groups.map((g) => [g.id, g.name])
+  ]);
+  list2.groupFilter.select.value = m.groupFilter;
+  for (const [row, saved] of list2.items) {
+    if (!rows.includes(row)) {
+      row.style.order = saved.order;
+      row.classList.remove("pzn-row-hidden");
+      list2.items.delete(row);
+    }
+  }
+  list2.statsTotal.textContent = `\u603B\u8BA1 ${rows.length}`;
+  list2.statsEnabled.textContent = `\u542F\u7528 ${enabledCount}`;
+  list2.statsDisabled.textContent = `\u7981\u7528 ${rows.length - enabledCount}`;
+  list2.statsUpdate.textContent = `\u5F85\u66F4\u65B0 ${updateVersions.size}`;
+  list2.statsUpdate.hidden = updateVersions.size === 0;
+  const scope = groupScopeStat(
+    m,
+    rows.map((row) => row.dataset.pluginId || "")
+  );
+  list2.statsGroup.hidden = !scope;
+  list2.statsGroup.textContent = scope ? `${scope.name} \xB7 ${scope.count}` : "";
+  list2.statsGroup.title = scope ? `\u5F53\u524D\u5206\u7EC4\uFF1A${scope.name}\uFF0C\u5171 ${scope.count} \u4E2A\u63D2\u4EF6` : "";
+  const query = list2.search.value.trim().toLowerCase();
+  const statusOk = (row) => {
+    if (m.statusFilter === "all") return true;
+    if (m.statusFilter === "update") return updateVersions.has(row);
+    return m.statusFilter === "enabled" ? rowEnabled(row) : !rowEnabled(row);
+  };
+  const matchesQuery = (item) => {
+    if (!query) return true;
+    const rawAlias = getNote(data2, item.id).alias || "";
+    const alias = displayAlias(rawAlias, item.name) || rawAlias;
+    const description = cards.mounts.get(item.row)?.description?.textContent || "";
+    return `${item.name} ${alias} ${description}`.toLowerCase().includes(query);
+  };
+  const sortable = rows.map((row, index) => {
+    if (!list2.items.has(row)) list2.items.set(row, { order: row.style.order });
+    const id = row.dataset.pluginId || "";
+    const mount = cards.mounts.get(row);
+    const meta = catalog.get(id);
+    return { row, id, name: meta?.name || mount?.originalName || id, ctime: meta?.ctime, mtime: meta?.mtime, index };
+  });
+  const sorted = sortPlugins(sortable, m.listSort);
+  const scoped = m.groupFilter === "all" ? null : m.groupFilter;
+  const inGroup = (item) => scoped === null || (m.assignments[item.id] || "") === scoped;
+  const found = new Set(sorted.filter((item) => inGroup(item) && statusOk(item.row) && matchesQuery(item)));
+  const matches = found.size;
+  let order = 0;
+  let visibleIndex = 0;
+  for (const item of sorted) {
+    item.row.style.order = String(order++);
+    const visible = found.has(item);
+    item.row.classList.toggle("pzn-row-hidden", !visible);
+    const number = cards.mounts.get(item.row)?.number;
+    if (number) {
+      number.hidden = !visible;
+      if (visible) number.textContent = String(++visibleIndex).padStart(2, "0");
+    }
+  }
+  let message = "";
+  if (matches === 0) {
+    message = m.statusFilter === "update" && updateVersions.size === 0 ? "\u6CA1\u6709\u68C0\u6D4B\u5230\u5F85\u66F4\u65B0\u7684\u63D2\u4EF6\u3002\u70B9\u4E0A\u65B9\u300C\u68C0\u67E5\u66F4\u65B0\u300D\u62C9\u53D6\u6700\u65B0\u7248\u672C\u4FE1\u606F\u3002" : "\u6CA1\u6709\u627E\u5230\u5339\u914D\u7684\u63D2\u4EF6\u3002";
+  } else if (["new", "old"].includes(m.listSort)) {
+    message = "\u6309\u63D2\u4EF6\u6587\u4EF6\u66F4\u65B0\u65F6\u95F4\u6392\u5E8F\uFF1B\u65F6\u95F4\u672A\u77E5\u7684\u63D2\u4EF6\u7F6E\u540E\u3002\u91CD\u65B0\u5B89\u88C5\u6216\u624B\u52A8\u8986\u76D6\u63D2\u4EF6\u6587\u4EF6\u4F1A\u5237\u65B0\u8BE5\u65F6\u95F4\u3002";
+  } else if (m.statusFilter === "update") {
+    message = `${updateVersions.size} \u4E2A\u63D2\u4EF6\u6709\u65B0\u7248\u672C\uFF0C\u70B9\u5361\u7247\u4E0A\u7684\u300C\u66F4\u65B0\u300D\u6309\u94AE\u5373\u53EF\u5347\u7EA7\u3002`;
+  }
+  list2.status.textContent = message;
+  list2.status.hidden = !message;
+}
+function cleanListParent(parent, list2, cards) {
+  parent.classList.remove("pzn-ordered", "pzn-plugin-list");
+  list2.toolbar.remove();
+  list2.nativeSearch?.classList.remove("pzn-native-search");
+  for (const [row, saved] of list2.items) {
+    row.style.order = saved.order;
+    row.classList.remove("pzn-row-hidden");
+    const number = cards.mounts.get(row)?.number;
+    if (number) number.hidden = true;
+  }
+}
+
+// src/management/sidebar-enhancer.ts
+function refreshSideParent(doc, sides, parent, ctx) {
+  let side = sides.get(parent);
+  if (!side) {
+    const filter = element(doc, "div", "pzn-side-search pzn-manager");
+    const input = element(doc, "input");
+    input.type = "search";
+    input.placeholder = "\u641C\u7D22\u63D2\u4EF6\u2026";
+    input.setAttribute("aria-label", "\u641C\u7D22\u4FA7\u680F\u63D2\u4EF6");
+    const label = element(doc, "span", "pzn-sr-only", "\u641C\u7D22\u4FA7\u680F\u63D2\u4EF6");
+    filter.append(label, input);
+    input.oninput = ctx.onSearchInput;
+    side = { filter, input, items: /* @__PURE__ */ new Map() };
+    sides.set(parent, side);
+  }
+  if (!side.filter.isConnected) parent.before(side.filter);
+  parent.classList.add("pzn-ordered");
+  const items = [...parent.children].filter((e) => e.hasAttribute("data-setting-id"));
+  for (const [item, old] of side.items) {
+    if (!items.includes(item)) {
+      old.alias.remove();
+      old.number.remove();
+      old.title.classList.remove("pzn-side-numbered");
+      item.style.order = old.order;
+      side.items.delete(item);
+    }
+  }
+  const sortable = [];
+  for (const [index, item] of items.entries()) {
+    const title = item.querySelector(".vertical-tab-nav-item-title") || item;
+    let saved = side.items.get(item);
+    if (!saved) {
+      const number = element(doc, "span", "pzn-side-number pzn-manager");
+      number.setAttribute("aria-label", "\u4FA7\u680F\u5E8F\u53F7");
+      saved = { order: item.style.order, title, number, alias: element(doc, "span", "pzn-side-alias") };
+      side.items.set(item, saved);
+    }
+    if (saved.title !== title) saved.title.classList.remove("pzn-side-numbered");
+    saved.title = title;
+    title.classList.add("pzn-side-numbered");
+    if (!title.contains(saved.number)) title.prepend(saved.number);
+    if (!title.contains(saved.alias)) title.append(saved.alias);
+    const id = item.dataset.settingId || "";
+    const note = getNote(ctx.data, id);
+    const meta = ctx.catalog.get(id);
+    const name = meta?.name || [...title.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim() || id;
+    const alias = displayAlias(note.alias, name);
+    if (saved.alias.textContent !== alias) saved.alias.textContent = alias;
+    saved.alias.hidden = !alias;
+    saved.haystack = `${name} ${alias} ${id}`.toLowerCase();
+    sortable.push({ item, name, ctime: meta?.ctime, mtime: meta?.mtime, index });
+  }
+  sortPlugins(sortable, ctx.sidebarSort).forEach(({ item }, index) => {
+    item.style.order = String(index);
+    side.items.get(item).number.textContent = String(index + 1).padStart(2, "0");
+  });
+  const sideQuery = side.input.value.trim().toLowerCase();
+  for (const [item, saved] of side.items) {
+    item.classList.toggle("pzn-side-hidden", Boolean(sideQuery) && !(saved.haystack || "").includes(sideQuery));
+  }
+}
+function cleanSideParent(parent, side) {
+  parent.classList.remove("pzn-ordered");
+  side.filter.remove();
+  for (const [item, saved] of side.items) {
+    saved.alias.remove();
+    saved.number.remove();
+    saved.title.classList.remove("pzn-side-numbered");
+    item.classList.remove("pzn-side-hidden");
+    item.style.order = saved.order;
+  }
+}
+
 // src/management/viewport-lock.ts
 var ViewportLockController = class {
   constructor(win) {
@@ -4565,276 +4845,32 @@ var PluginListEnhancer = class {
       state.managementIds = ids;
       this.scanManagementCatalog(added);
     }
+    const onSearchInput = () => this.refreshDocument(doc);
     for (const parent of sideParents) {
-      this.refreshSideParent(doc, state, parent, data2, m.sidebarSort);
+      refreshSideParent(doc, state.sides, parent, {
+        data: data2,
+        catalog: this.managementCatalog,
+        sidebarSort: m.sidebarSort,
+        onSearchInput
+      });
     }
     for (const parent of lists) {
-      this.refreshListParent(doc, state, parent, data2);
+      refreshListParent(doc, state.lists, parent, {
+        data: data2,
+        catalog: this.managementCatalog,
+        updateIndex: this.updateIndex,
+        cards: this.cards,
+        onSearchInput,
+        onOpenGroupManager: () => this.host.openGroupManager(),
+        onUpdateManagement: (change) => void this.managementAction(() => this.host.saveManagement(change))
+      });
     }
-  }
-  refreshSideParent(doc, state, parent, data2, sidebarSort) {
-    let side = state.sides.get(parent);
-    if (!side) {
-      const filter = element(doc, "div", "pzn-side-search pzn-manager");
-      const input = element(doc, "input");
-      input.type = "search";
-      input.placeholder = "\u641C\u7D22\u63D2\u4EF6\u2026";
-      input.setAttribute("aria-label", "\u641C\u7D22\u4FA7\u680F\u63D2\u4EF6");
-      const label = element(doc, "span", "pzn-sr-only", "\u641C\u7D22\u4FA7\u680F\u63D2\u4EF6");
-      filter.append(label, input);
-      input.oninput = () => this.refreshDocument(doc);
-      side = { filter, input, items: /* @__PURE__ */ new Map() };
-      state.sides.set(parent, side);
-    }
-    if (!side.filter.isConnected) parent.before(side.filter);
-    parent.classList.add("pzn-ordered");
-    const items = [...parent.children].filter((e) => e.hasAttribute("data-setting-id"));
-    for (const [item, old] of side.items) {
-      if (!items.includes(item)) {
-        old.alias.remove();
-        old.number.remove();
-        old.title.classList.remove("pzn-side-numbered");
-        item.style.order = old.order;
-        side.items.delete(item);
-      }
-    }
-    const sortable = [];
-    for (const [index, item] of items.entries()) {
-      const title = item.querySelector(".vertical-tab-nav-item-title") || item;
-      let saved = side.items.get(item);
-      if (!saved) {
-        const number = element(doc, "span", "pzn-side-number pzn-manager");
-        number.setAttribute("aria-label", "\u4FA7\u680F\u5E8F\u53F7");
-        saved = { order: item.style.order, title, number, alias: element(doc, "span", "pzn-side-alias") };
-        side.items.set(item, saved);
-      }
-      if (saved.title !== title) saved.title.classList.remove("pzn-side-numbered");
-      saved.title = title;
-      title.classList.add("pzn-side-numbered");
-      if (!title.contains(saved.number)) title.prepend(saved.number);
-      if (!title.contains(saved.alias)) title.append(saved.alias);
-      const id = item.dataset.settingId || "";
-      const note = getNote(data2, id);
-      const meta = this.managementCatalog.get(id);
-      const name = meta?.name || [...title.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim() || id;
-      const alias = displayAlias(note.alias, name);
-      if (saved.alias.textContent !== alias) saved.alias.textContent = alias;
-      saved.alias.hidden = !alias;
-      saved.haystack = `${name} ${alias} ${id}`.toLowerCase();
-      sortable.push({ item, name, ctime: meta?.ctime, mtime: meta?.mtime, index });
-    }
-    sortPlugins(sortable, sidebarSort).forEach(({ item }, index) => {
-      item.style.order = String(index);
-      side.items.get(item).number.textContent = String(index + 1).padStart(2, "0");
-    });
-    const sideQuery = side.input.value.trim().toLowerCase();
-    for (const [item, saved] of side.items) {
-      item.classList.toggle("pzn-side-hidden", Boolean(sideQuery) && !(saved.haystack || "").includes(sideQuery));
-    }
-  }
-  refreshListParent(doc, state, parent, data2) {
-    const m = data2.management;
-    let list2 = state.lists.get(parent);
-    if (!list2) {
-      const root = parent.closest(".setting-group") || parent;
-      const nativeSearch = root.querySelector('input[type="search"]')?.closest(".search-input-container");
-      if (nativeSearch?.querySelector("input")?.value) return;
-      const toolbar = element(doc, "div", "pzn-manager pzn-list-toolbar");
-      const searchLabel = element(doc, "label", "pzn-list-search");
-      searchLabel.append(element(doc, "span", "pzn-sr-only", "\u641C\u7D22\u63D2\u4EF6\u540D\u79F0\u3001\u4E2D\u6587\u522B\u540D"));
-      const search = element(doc, "input");
-      search.type = "search";
-      search.placeholder = "\u641C\u7D22\u63D2\u4EF6\u540D\u79F0\u3001\u4E2D\u6587\u522B\u540D\u2026";
-      searchLabel.append(search);
-      const controls = element(doc, "div", "pzn-list-controls");
-      const sort = sortSelect(doc, "\u6392\u5E8F");
-      const statusSelect = optionsSelect(doc, "\u72B6\u6001", STATUS_OPTIONS);
-      const groupFilter = optionsSelect(doc, "\u5206\u7EC4", [["all", "\u5168\u90E8\u5206\u7EC4"]]);
-      const manage = element(doc, "button", "pzn-manage-groups", "\u7BA1\u7406\u5206\u7EC4");
-      manage.type = "button";
-      manage.onclick = () => this.host.openGroupManager();
-      controls.append(sort.wrapper, statusSelect.wrapper, groupFilter.wrapper, manage);
-      toolbar.append(searchLabel, controls);
-      const stats = element(doc, "div", "pzn-list-stats");
-      const statLabel = (cls, filter, title) => {
-        const label = element(doc, "span", `pzn-stat pzn-stat-filter ${cls}`);
-        label.dataset.statusFilter = filter;
-        label.title = title;
-        label.setAttribute("role", "button");
-        label.tabIndex = 0;
-        label.setAttribute("aria-pressed", "false");
-        const activate = () => void this.managementAction(
-          () => this.host.saveManagement((v) => ({
-            ...v,
-            statusFilter: filter
-          }))
-        );
-        label.addEventListener("click", activate);
-        label.addEventListener("keydown", (event) => {
-          if (event.key === "Enter" || event.key === " ") {
-            event.preventDefault();
-            activate();
-          }
-        });
-        return label;
-      };
-      const statsTotal = statLabel("pzn-stat-total", "all", "\u663E\u793A\u5168\u90E8\u63D2\u4EF6");
-      const statsEnabled = statLabel("pzn-stat-enabled", "enabled", "\u53EA\u663E\u793A\u5DF2\u542F\u7528\u7684\u63D2\u4EF6");
-      const statsDisabled = statLabel("pzn-stat-disabled", "disabled", "\u53EA\u663E\u793A\u5DF2\u7981\u7528\u7684\u63D2\u4EF6");
-      const statsUpdate = statLabel("pzn-stat-update", "update", "\u53EA\u663E\u793A\u5F85\u66F4\u65B0\u7684\u63D2\u4EF6");
-      const statButtons = [statsTotal, statsEnabled, statsDisabled, statsUpdate];
-      const statsGroup = element(doc, "span", "pzn-stat pzn-stat-group");
-      stats.append(...statButtons, statsGroup);
-      const status = element(doc, "div", "pzn-manager pzn-list-status");
-      status.setAttribute("role", "status");
-      toolbar.append(stats, status);
-      list2 = {
-        toolbar,
-        sort,
-        search,
-        statusSelect,
-        groupFilter,
-        statsTotal,
-        statsEnabled,
-        statsDisabled,
-        statsUpdate,
-        statButtons,
-        statsGroup,
-        status,
-        nativeSearch,
-        items: /* @__PURE__ */ new Map()
-      };
-      state.lists.set(parent, list2);
-      search.oninput = () => this.refreshDocument(doc);
-      sort.select.onchange = () => void this.managementAction(() => this.host.saveManagement((v) => ({ ...v, listSort: sort.select.value })));
-      statusSelect.select.onchange = () => void this.managementAction(
-        () => this.host.saveManagement((v) => ({
-          ...v,
-          statusFilter: statusSelect.select.value
-        }))
-      );
-      groupFilter.select.onchange = () => void this.managementAction(
-        () => this.host.saveManagement((v) => ({ ...v, groupFilter: groupFilter.select.value }))
-      );
-    }
-    if (!parent.contains(list2.toolbar)) parent.prepend(list2.toolbar);
-    list2.nativeSearch?.classList.add("pzn-native-search");
-    parent.classList.add("pzn-ordered", "pzn-plugin-list");
-    list2.sort.select.value = m.listSort;
-    const updates = this.updateIndex || /* @__PURE__ */ Object.create(null);
-    const rows = [...parent.children].filter((e) => e.matches(ROW_SELECTOR));
-    const updateVersions = /* @__PURE__ */ new Map();
-    for (const row of rows) {
-      const version2 = updateVersionOf(row, updates);
-      if (version2) updateVersions.set(row, version2);
-    }
-    setSelectOptions(list2.statusSelect.select, [
-      ["all", "\u5168\u90E8"],
-      ["enabled", `\u5DF2\u542F\u7528 ${rows.filter((row) => rowEnabled(row)).length}`],
-      ["disabled", `\u5DF2\u7981\u7528 ${rows.filter((row) => !rowEnabled(row)).length}`],
-      ["update", updateVersions.size > 0 ? `\u5F85\u66F4\u65B0 ${updateVersions.size}` : "\u5F85\u66F4\u65B0"]
-    ]);
-    list2.statusSelect.select.value = m.statusFilter;
-    for (const button of list2.statButtons) {
-      const active = button.dataset.statusFilter === m.statusFilter;
-      button.classList.toggle("is-active", active);
-      button.setAttribute("aria-pressed", active ? "true" : "false");
-    }
-    setSelectOptions(list2.groupFilter.select, [
-      ["all", "\u5168\u90E8\u5206\u7EC4"],
-      ["", "\u672A\u5206\u7EC4"],
-      ...m.groups.map((g) => [g.id, g.name])
-    ]);
-    list2.groupFilter.select.value = m.groupFilter;
-    for (const [row, saved] of list2.items) {
-      if (!rows.includes(row)) {
-        row.style.order = saved.order;
-        row.classList.remove("pzn-row-hidden");
-        list2.items.delete(row);
-      }
-    }
-    let enabledCount = 0;
-    for (const row of rows) if (rowEnabled(row)) enabledCount += 1;
-    list2.statsTotal.textContent = `\u603B\u8BA1 ${rows.length}`;
-    list2.statsEnabled.textContent = `\u542F\u7528 ${enabledCount}`;
-    list2.statsDisabled.textContent = `\u7981\u7528 ${rows.length - enabledCount}`;
-    list2.statsUpdate.textContent = `\u5F85\u66F4\u65B0 ${updateVersions.size}`;
-    list2.statsUpdate.hidden = updateVersions.size === 0;
-    const scope = groupScopeStat(
-      m,
-      rows.map((row) => row.dataset.pluginId || "")
-    );
-    list2.statsGroup.hidden = !scope;
-    list2.statsGroup.textContent = scope ? `${scope.name} \xB7 ${scope.count}` : "";
-    list2.statsGroup.title = scope ? `\u5F53\u524D\u5206\u7EC4\uFF1A${scope.name}\uFF0C\u5171 ${scope.count} \u4E2A\u63D2\u4EF6` : "";
-    const query = list2.search.value.trim().toLowerCase();
-    const statusOk = (row) => {
-      if (m.statusFilter === "all") return true;
-      if (m.statusFilter === "update") return updateVersions.has(row);
-      return m.statusFilter === "enabled" ? rowEnabled(row) : !rowEnabled(row);
-    };
-    const matchesQuery = (item) => {
-      if (!query) return true;
-      const alias = getNote(data2, item.id).alias || "";
-      const description = this.cards.mounts.get(item.row)?.description?.textContent || "";
-      return `${item.name} ${alias} ${description}`.toLowerCase().includes(query);
-    };
-    const sortable = rows.map((row, index) => {
-      if (!list2.items.has(row)) list2.items.set(row, { order: row.style.order });
-      const id = row.dataset.pluginId || "";
-      const mount = this.cards.mounts.get(row);
-      const meta = this.managementCatalog.get(id);
-      return { row, id, name: meta?.name || mount?.originalName || id, ctime: meta?.ctime, mtime: meta?.mtime, index };
-    });
-    const sorted = sortPlugins(sortable, m.listSort);
-    const scoped = m.groupFilter === "all" ? null : m.groupFilter;
-    const inGroup = (item) => scoped === null || (m.assignments[item.id] || "") === scoped;
-    const found = new Set(sorted.filter((item) => inGroup(item) && statusOk(item.row) && matchesQuery(item)));
-    const matches = found.size;
-    let order = 0;
-    let visibleIndex = 0;
-    for (const item of sorted) {
-      item.row.style.order = String(order++);
-      const visible = found.has(item);
-      item.row.classList.toggle("pzn-row-hidden", !visible);
-      const number = this.cards.mounts.get(item.row)?.number;
-      if (number) {
-        number.hidden = !visible;
-        if (visible) number.textContent = String(++visibleIndex).padStart(2, "0");
-      }
-    }
-    let message = "";
-    if (matches === 0) {
-      message = m.statusFilter === "update" && updateVersions.size === 0 ? "\u6CA1\u6709\u68C0\u6D4B\u5230\u5F85\u66F4\u65B0\u7684\u63D2\u4EF6\u3002\u70B9\u4E0A\u65B9\u300C\u68C0\u67E5\u66F4\u65B0\u300D\u62C9\u53D6\u6700\u65B0\u7248\u672C\u4FE1\u606F\u3002" : "\u6CA1\u6709\u627E\u5230\u5339\u914D\u7684\u63D2\u4EF6\u3002";
-    } else if (["new", "old"].includes(m.listSort)) {
-      message = "\u6309\u63D2\u4EF6\u6587\u4EF6\u66F4\u65B0\u65F6\u95F4\u6392\u5E8F\uFF1B\u65F6\u95F4\u672A\u77E5\u7684\u63D2\u4EF6\u7F6E\u540E\u3002\u91CD\u65B0\u5B89\u88C5\u6216\u624B\u52A8\u8986\u76D6\u63D2\u4EF6\u6587\u4EF6\u4F1A\u5237\u65B0\u8BE5\u65F6\u95F4\u3002";
-    } else if (m.statusFilter === "update") {
-      message = `${updateVersions.size} \u4E2A\u63D2\u4EF6\u6709\u65B0\u7248\u672C\uFF0C\u70B9\u5361\u7247\u4E0A\u7684\u300C\u66F4\u65B0\u300D\u6309\u94AE\u5373\u53EF\u5347\u7EA7\u3002`;
-    }
-    list2.status.textContent = message;
-    list2.status.hidden = !message;
   }
   cleanSide(parent, side) {
-    parent.classList.remove("pzn-ordered");
-    side.filter.remove();
-    for (const [item, saved] of side.items) {
-      saved.alias.remove();
-      saved.number.remove();
-      saved.title.classList.remove("pzn-side-numbered");
-      item.classList.remove("pzn-side-hidden");
-      item.style.order = saved.order;
-    }
+    cleanSideParent(parent, side);
   }
   cleanList(parent, list2) {
-    parent.classList.remove("pzn-ordered", "pzn-plugin-list");
-    list2.toolbar.remove();
-    list2.nativeSearch?.classList.remove("pzn-native-search");
-    for (const [row, saved] of list2.items) {
-      row.style.order = saved.order;
-      row.classList.remove("pzn-row-hidden");
-      const number = this.cards.mounts.get(row)?.number;
-      if (number) number.hidden = true;
-    }
+    cleanListParent(parent, list2, this.cards);
   }
   unwatchDocument(doc) {
     const state = this.documents.get(doc);
@@ -5383,6 +5419,144 @@ var NoteEditor = class extends import_obsidian10.Modal {
 // src/settings/tab.ts
 var import_obsidian21 = require("obsidian");
 
+// src/settings/components.ts
+function createCard(el, title, description = "") {
+  const doc = el.ownerDocument;
+  const card = element(doc, "section", "pzn-card");
+  const head = element(doc, "div", "pzn-card-head");
+  const titleEl = element(doc, "h3", "pzn-card-title", title);
+  const desc = element(doc, "p", "pzn-card-desc", description);
+  desc.hidden = !description;
+  head.append(titleEl, desc);
+  const body = element(doc, "div", "pzn-card-body");
+  card.append(head, body);
+  el.append(card);
+  return { card, head, title: titleEl, desc, body };
+}
+function bindDisclosureKeys(details, summary, opened, id) {
+  details.addEventListener("toggle", () => {
+    opened.set(id, details.open);
+  });
+  summary.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+      event.preventDefault();
+      details.open = event.key === "ArrowRight";
+      opened.set(id, details.open);
+    }
+  });
+}
+function createCollapsibleCard(el, opened, id, title, description = "", initial = true) {
+  const doc = el.ownerDocument;
+  const details = element(doc, "details", "pzn-card pzn-card-collapsible");
+  details.open = opened.get(id) ?? initial;
+  const head = element(doc, "summary", "pzn-card-head");
+  const headText = element(doc, "div", "pzn-card-head-text");
+  const titleEl = element(doc, "h3", "pzn-card-title", title);
+  const desc = element(doc, "p", "pzn-card-desc", description);
+  desc.hidden = !description;
+  headText.append(titleEl, desc);
+  head.append(headText);
+  const body = element(doc, "div", "pzn-card-body");
+  details.append(head, body);
+  bindDisclosureKeys(details, head, opened, id);
+  el.append(details);
+  return { details, card: details, head, title: titleEl, desc, body };
+}
+function createStatusCard(el) {
+  const card = element(el.ownerDocument, "div", "pzn-status-card");
+  el.append(card);
+  return card;
+}
+function createCollapsibleSection(el, opened, id, title, description, initial = false) {
+  const doc = el.ownerDocument;
+  const details = element(doc, "details", "ba-settings-section pzn-disclosure");
+  details.open = opened.get(id) ?? initial;
+  const summary = element(doc, "summary");
+  const label = element(doc, "span", "ba-section-label");
+  label.append(
+    element(doc, "span", "ba-section-title", title),
+    element(doc, "span", "ba-section-description", description)
+  );
+  const caption = label.lastElementChild;
+  summary.append(label);
+  details.append(summary);
+  bindDisclosureKeys(details, summary, opened, id);
+  const body = element(doc, "div", "ba-section-body");
+  details.append(body);
+  el.append(details);
+  return { details, caption, body };
+}
+function createConflictBanner(doc, conflictId, detail) {
+  const banner = element(doc, "div", "ba-conflict-banner");
+  banner.setAttribute("role", "alert");
+  banner.append(
+    element(doc, "strong", "", `\u68C0\u6D4B\u5230\u65E7\u7248\u63D2\u4EF6\u300C${conflictId}\u300D\u4ECD\u5728\u542F\u7528`),
+    element(doc, "p", "", detail)
+  );
+  return banner;
+}
+function createFilterToolbar(doc, options) {
+  const toolbar = element(doc, "div", "pzn-notes-toolbar");
+  const filterGroup = element(doc, "div", "pzn-filter-pills");
+  filterGroup.setAttribute("role", "group");
+  filterGroup.setAttribute("aria-label", options.groupAriaLabel);
+  const filterButtons = {};
+  for (const [mode, label] of options.filters) {
+    const btn = createButton(doc, label, () => options.onFilterChange(mode), "pzn-filter-pill");
+    btn.dataset.filter = mode;
+    btn.setAttribute("aria-pressed", "false");
+    filterGroup.append(btn);
+    filterButtons[mode] = btn;
+  }
+  const searchInput = element(doc, "input", "pzn-notes-search");
+  searchInput.type = "search";
+  searchInput.placeholder = options.searchPlaceholder;
+  searchInput.setAttribute("aria-label", options.searchAriaLabel);
+  searchInput.value = options.initialQuery;
+  searchInput.addEventListener("input", () => options.onQueryChange(searchInput.value));
+  toolbar.append(filterGroup, searchInput);
+  return { toolbar, filterButtons, searchInput };
+}
+function createTaskProgressBar(doc, cancelLabel, onCancel, hidden = false) {
+  const container = element(doc, "div", "pzn-task");
+  const text = element(doc, "span");
+  text.setAttribute("role", "status");
+  const cancelButton = createButton(doc, cancelLabel, onCancel, "pzn-text-button");
+  container.append(text, cancelButton);
+  container.hidden = hidden;
+  return { container, text, cancelButton };
+}
+function createPluginTile(doc, options) {
+  const tile = element(doc, "article", options.className ? `pzn-note-tile ${options.className}` : "pzn-note-tile");
+  tile.dataset.status = options.status;
+  tile.dataset.pluginId = options.pluginId;
+  const head = element(doc, "div", "pzn-note-tile-head");
+  const nameEl = element(doc, "div", "pzn-note-tile-name", options.name || options.pluginId);
+  nameEl.title = `${options.name} (${options.pluginId})`;
+  const badge = element(doc, "span", options.badgeClass, options.badgeText);
+  head.append(nameEl, badge);
+  const body = element(doc, "div", "pzn-note-tile-body");
+  if (options.alias) {
+    const aliasEl = element(doc, "div", "pzn-note-tile-alias", options.alias);
+    aliasEl.title = options.alias;
+    body.append(aliasEl);
+  }
+  const descEl = element(
+    doc,
+    "p",
+    options.descriptionMissing ? "pzn-note-tile-desc is-missing" : "pzn-note-tile-desc",
+    options.description
+  );
+  descEl.title = options.description;
+  body.append(descEl);
+  if (options.hint) {
+    body.append(element(doc, "span", "pzn-note-tile-hint", options.hint));
+  }
+  const actions = element(doc, "div", "pzn-note-tile-actions");
+  tile.append(head, body, actions);
+  return { tile, actions };
+}
+
 // src/settings/fingertip-panel.ts
 var import_obsidian11 = require("obsidian");
 function renderFingertipPanel(panel, ctx) {
@@ -5415,19 +5589,14 @@ function renderFingertipPanel(panel, ctx) {
     const controlsDisabled = conflict || !cfg.enabled;
     bannerHost.replaceChildren();
     bannerHost.hidden = !conflict;
-    if (conflict) {
-      const banner = element(doc, "div", "ba-conflict-banner");
-      banner.setAttribute("role", "alert");
-      banner.append(
-        element(doc, "strong", "", `\u68C0\u6D4B\u5230\u65E7\u7248\u63D2\u4EF6\u300C${p.fingertip.conflictId}\u300D\u4ECD\u5728\u542F\u7528`),
-        element(
+    if (conflict && p.fingertip.conflictId) {
+      bannerHost.append(
+        createConflictBanner(
           doc,
-          "p",
-          "",
+          p.fingertip.conflictId,
           "\u4E3A\u907F\u514D\u4E24\u4E2A\u63D2\u4EF6\u540C\u65F6\u54CD\u5E94\u5212\u8BCD\u5E76\u5F39\u51FA\u91CD\u590D\u60AC\u6D6E\u7A97\uFF0C\u672C\u63D2\u4EF6\u5DF2\u6682\u505C\u5212\u8BCD\u67E5\u8BD1\u3002\u8BF7\u524D\u5F80\u300C\u7B2C\u4E09\u65B9\u63D2\u4EF6\u300D\u505C\u7528\u65E7\u7248\u63D2\u4EF6\u5E76\u91CD\u65B0\u52A0\u8F7D Obsidian \u540E\u5373\u53EF\u542F\u7528\u3002"
         )
       );
-      bannerHost.append(banner);
     }
     statusHost.replaceChildren();
     const baseDesc = "\u5F00\u542F\u540E\uFF0C\u5212\u9009\u82F1\u6587\u5355\u8BCD/\u77ED\u8BED\u67E5\u6709\u9053\u8BCD\u5178\uFF0C\u5212\u9009\u53E5\u5B50\u6216\u6BB5\u843D\u81EA\u52A8\u6574\u53E5\u7FFB\u8BD1\u3002";
@@ -5552,13 +5721,6 @@ function effectiveFilter(filter, missingCount) {
 function renderNotesPanel(panel, ctx, state, callbacks) {
   const doc = panel.ownerDocument;
   const owner = ctx.owner;
-  const button = (parent, text, callback, className = "") => {
-    const el = element(doc, "button", className, text);
-    el.type = "button";
-    el.addEventListener("click", callback);
-    parent.append(el);
-    return el;
-  };
   const batchCard = ctx.card(
     panel,
     "\u6279\u91CF\u8865\u5168\u7F3A\u5931\u8BD1\u6CE8",
@@ -5576,11 +5738,11 @@ function renderNotesPanel(panel, ctx, state, callbacks) {
   });
   batchSetting.descEl.setAttribute("role", "status");
   const batchStatus = batchSetting.descEl;
-  const notesProgress = element(doc, "div", "pzn-task");
-  const notesProgressText = element(doc, "span");
-  notesProgressText.setAttribute("role", "status");
-  notesProgress.append(notesProgressText);
-  button(notesProgress, "\u505C\u6B62", () => owner.cancelTask(), "pzn-text-button");
+  const { container: notesProgress, text: notesProgressText } = createTaskProgressBar(
+    doc,
+    "\u505C\u6B62",
+    () => owner.cancelTask()
+  );
   const quota = element(doc, "div", "pzn-quota");
   const quotaHeader = element(doc, "div", "pzn-quota-header");
   const quotaText = element(doc, "span");
@@ -5602,39 +5764,25 @@ function renderNotesPanel(panel, ctx, state, callbacks) {
     true
   );
   listCard.card.classList.add("pzn-notes-list-card");
-  const toolbar = element(doc, "div", "pzn-notes-toolbar");
-  const filterGroup = element(doc, "div", "pzn-filter-pills");
-  filterGroup.setAttribute("role", "group");
-  filterGroup.setAttribute("aria-label", "\u6309\u8BD1\u6CE8\u72B6\u6001\u7B5B\u9009");
-  const makeFilterBtn = (mode, label) => {
-    const btn = button(
-      filterGroup,
-      label,
-      () => {
-        state.filter = mode;
-        callbacks.onFilterOrQueryChange();
-      },
-      "pzn-filter-pill"
-    );
-    btn.dataset.filter = mode;
-    btn.setAttribute("aria-pressed", "false");
-    return btn;
-  };
-  const filterButtons = {
-    missing: makeFilterBtn("missing", "\u5F85\u8865\u5168"),
-    covered: makeFilterBtn("covered", "\u5DF2\u6709\u8BD1\u6CE8"),
-    all: makeFilterBtn("all", "\u5168\u90E8")
-  };
-  const searchInput = element(doc, "input", "pzn-notes-search");
-  searchInput.type = "search";
-  searchInput.placeholder = "\u641C\u7D22\u63D2\u4EF6\u540D\u79F0\u3001\u4E2D\u6587\u522B\u540D\u6216 ID";
-  searchInput.setAttribute("aria-label", "\u641C\u7D22\u63D2\u4EF6\u8BD1\u6CE8");
-  searchInput.value = state.query;
-  searchInput.addEventListener("input", () => {
-    state.query = searchInput.value;
-    callbacks.onFilterOrQueryChange();
+  const { toolbar, filterButtons, searchInput } = createFilterToolbar(doc, {
+    groupAriaLabel: "\u6309\u8BD1\u6CE8\u72B6\u6001\u7B5B\u9009",
+    filters: [
+      ["missing", "\u5F85\u8865\u5168"],
+      ["covered", "\u5DF2\u6709\u8BD1\u6CE8"],
+      ["all", "\u5168\u90E8"]
+    ],
+    searchPlaceholder: "\u641C\u7D22\u63D2\u4EF6\u540D\u79F0\u3001\u4E2D\u6587\u522B\u540D\u6216 ID",
+    searchAriaLabel: "\u641C\u7D22\u63D2\u4EF6\u8BD1\u6CE8",
+    initialQuery: state.query,
+    onFilterChange: (mode) => {
+      state.filter = mode;
+      callbacks.onFilterOrQueryChange();
+    },
+    onQueryChange: (query) => {
+      state.query = query;
+      callbacks.onFilterOrQueryChange();
+    }
   });
-  toolbar.append(filterGroup, searchInput);
   const listSummary = element(doc, "p", "pzn-notes-summary", "\u6B63\u5728\u8BFB\u53D6\u5DF2\u5B89\u88C5\u63D2\u4EF6\u7684\u8BD1\u6CE8\u72B6\u6001\u2026");
   listSummary.setAttribute("aria-live", "polite");
   const listGrid = element(doc, "div", "pzn-notes-grid");
@@ -5761,61 +5909,40 @@ ${analysis.description}`.toLowerCase();
     return;
   }
   for (const { manifest, analysis } of filtered) {
-    const tile = element(doc, "article", "pzn-note-tile");
-    tile.dataset.status = analysis.status;
-    tile.dataset.pluginId = manifest.id;
-    const head = element(doc, "div", "pzn-note-tile-head");
-    const nameEl = element(doc, "div", "pzn-note-tile-name", manifest.name || manifest.id);
-    nameEl.title = `${manifest.name} (${manifest.id})`;
-    const badge = element(doc, "span", `pzn-note-badge is-${analysis.status}`, analysis.sourceLabel);
-    head.append(nameEl, badge);
-    const body = element(doc, "div", "pzn-note-tile-body");
-    if (analysis.alias) {
-      const aliasEl = element(doc, "div", "pzn-note-tile-alias", analysis.alias);
-      aliasEl.title = analysis.alias;
-      body.append(aliasEl);
-    }
-    if (analysis.needsNote) {
-      const rawDesc = manifest.description.trim();
-      const descText = rawDesc ? `\u6682\u65E0\u4E2D\u6587\u8BD1\u6CE8 \xB7 ${rawDesc}` : "\u6682\u65E0\u4E2D\u6587\u540D\u79F0\u4E0E\u8BF4\u660E";
-      const descEl = element(doc, "p", "pzn-note-tile-desc is-missing", descText);
-      descEl.title = descText;
-      body.append(descEl);
-    } else {
-      const descEl = element(doc, "p", "pzn-note-tile-desc", analysis.description);
-      descEl.title = analysis.description;
-      body.append(descEl);
-      if (analysis.staleCache) {
-        body.append(element(doc, "span", "pzn-note-tile-hint", "\u63D2\u4EF6\u5DF2\u66F4\u65B0\uFF0C\u53EF\u6309\u9700\u91CD\u751F\u6210"));
-      }
-    }
-    const actions = element(doc, "div", "pzn-note-tile-actions");
-    const editBtn = element(doc, "button", "", "\u7F16\u8F91");
-    editBtn.type = "button";
-    editBtn.addEventListener("click", () => owner.openNoteEditor(manifest.id, manifest.name));
-    actions.append(editBtn);
+    const rawDesc = manifest.description.trim();
+    const description = analysis.needsNote ? rawDesc ? `\u6682\u65E0\u4E2D\u6587\u8BD1\u6CE8 \xB7 ${rawDesc}` : "\u6682\u65E0\u4E2D\u6587\u540D\u79F0\u4E0E\u8BF4\u660E" : analysis.description;
+    const { tile, actions } = createPluginTile(doc, {
+      pluginId: manifest.id,
+      status: analysis.status,
+      name: manifest.name,
+      badgeText: analysis.sourceLabel,
+      badgeClass: `pzn-note-badge is-${analysis.status}`,
+      alias: analysis.alias,
+      description,
+      descriptionMissing: analysis.needsNote,
+      hint: !analysis.needsNote && analysis.staleCache ? "\u63D2\u4EF6\u5DF2\u66F4\u65B0\uFF0C\u53EF\u6309\u9700\u91CD\u751F\u6210" : void 0
+    });
+    actions.append(createButton(doc, "\u7F16\u8F91", () => owner.openNoteEditor(manifest.id, manifest.name)));
     const isThisAiRunning = Boolean(run && run.currentId === manifest.id && run.mode === "ai");
-    const aiBtn = element(
+    const aiBtn = createButton(
       doc,
-      "button",
-      "",
-      isThisAiRunning ? "\u751F\u6210\u4E2D\u2026" : analysis.needsNote ? "AI \u751F\u6210" : "AI \u4F18\u5316"
+      isThisAiRunning ? "\u751F\u6210\u4E2D\u2026" : analysis.needsNote ? "AI \u751F\u6210" : "AI \u4F18\u5316",
+      () => callbacks.onRunOne(manifest.id, manifest.name, "ai")
     );
-    aiBtn.type = "button";
     aiBtn.disabled = busy || !aiReady;
     if (machineOnly) aiBtn.title = `\u5F53\u524D\u670D\u52A1\u300C${activeServiceDef.name}\u300D\u4E0D\u652F\u6301\u751F\u6210\u63D2\u4EF6\u8BD1\u6CE8`;
     else if (!aiReady) aiBtn.title = "\u8BF7\u5148\u5728\u300CAI\u5F15\u64CE\u914D\u7F6E\u300D\u4FDD\u5B58\u5E76\u6D4B\u8BD5 AI \u670D\u52A1";
-    aiBtn.addEventListener("click", () => callbacks.onRunOne(manifest.id, manifest.name, "ai"));
     actions.append(aiBtn);
     if (analysis.needsNote) {
       const isThisFreeRunning = Boolean(run && run.currentId === manifest.id && run.mode === "translation");
-      const freeBtn = element(doc, "button", "", isThisFreeRunning ? "\u8865\u5168\u4E2D\u2026" : "\u514D\u8D39\u8865\u5168");
-      freeBtn.type = "button";
+      const freeBtn = createButton(
+        doc,
+        isThisFreeRunning ? "\u8865\u5168\u4E2D\u2026" : "\u514D\u8D39\u8865\u5168",
+        () => callbacks.onRunOne(manifest.id, manifest.name, "translation")
+      );
       freeBtn.disabled = busy;
-      freeBtn.addEventListener("click", () => callbacks.onRunOne(manifest.id, manifest.name, "translation"));
       actions.append(freeBtn);
     }
-    tile.append(head, body, actions);
     refs.listGrid.append(tile);
   }
 }
@@ -6019,80 +6146,6 @@ function renderServicePanel(panel, ctx, state) {
   };
   render();
   return { summary, render };
-}
-
-// src/settings/types.ts
-function createCard(el, title, description = "") {
-  const doc = el.ownerDocument;
-  const card = element(doc, "section", "pzn-card");
-  const head = element(doc, "div", "pzn-card-head");
-  const titleEl = element(doc, "h3", "pzn-card-title", title);
-  const desc = element(doc, "p", "pzn-card-desc", description);
-  desc.hidden = !description;
-  head.append(titleEl, desc);
-  const body = element(doc, "div", "pzn-card-body");
-  card.append(head, body);
-  el.append(card);
-  return { card, head, title: titleEl, desc, body };
-}
-function createCollapsibleCard(el, opened, id, title, description = "", initial = true) {
-  const doc = el.ownerDocument;
-  const details = element(doc, "details", "pzn-card pzn-card-collapsible");
-  details.open = opened.get(id) ?? initial;
-  const head = element(doc, "summary", "pzn-card-head");
-  const headText = element(doc, "div", "pzn-card-head-text");
-  const titleEl = element(doc, "h3", "pzn-card-title", title);
-  const desc = element(doc, "p", "pzn-card-desc", description);
-  desc.hidden = !description;
-  headText.append(titleEl, desc);
-  head.append(headText);
-  const body = element(doc, "div", "pzn-card-body");
-  details.append(head, body);
-  details.addEventListener("toggle", () => {
-    opened.set(id, details.open);
-  });
-  head.addEventListener("keydown", (event) => {
-    if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
-      event.preventDefault();
-      details.open = event.key === "ArrowRight";
-      opened.set(id, details.open);
-    }
-  });
-  el.append(details);
-  return { details, card: details, head, title: titleEl, desc, body };
-}
-function createStatusCard(el) {
-  const card = element(el.ownerDocument, "div", "pzn-status-card");
-  el.append(card);
-  return card;
-}
-function createCollapsibleSection(el, opened, id, title, description, initial = false) {
-  const doc = el.ownerDocument;
-  const details = element(doc, "details", "ba-settings-section pzn-disclosure");
-  details.open = opened.get(id) ?? initial;
-  const summary = element(doc, "summary");
-  const label = element(doc, "span", "ba-section-label");
-  label.append(
-    element(doc, "span", "ba-section-title", title),
-    element(doc, "span", "ba-section-description", description)
-  );
-  const caption = label.lastElementChild;
-  summary.append(label);
-  details.append(summary);
-  details.addEventListener("toggle", () => {
-    opened.set(id, details.open);
-  });
-  summary.addEventListener("keydown", (event) => {
-    if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
-      event.preventDefault();
-      details.open = event.key === "ArrowRight";
-      opened.set(id, details.open);
-    }
-  });
-  const body = element(doc, "div", "ba-section-body");
-  details.append(body);
-  el.append(details);
-  return { details, caption, body };
 }
 
 // src/settings/ui-panel.ts
@@ -13768,19 +13821,14 @@ function renderUiPanel(panel, ctx, state) {
   const doc = panel.ownerDocument;
   const p = ctx.owner;
   const ui = p.uiTranslator;
-  if (ui.hasConflict()) {
-    const banner = element(doc, "div", "ba-conflict-banner");
-    banner.setAttribute("role", "alert");
-    banner.append(
-      element(doc, "strong", "", `\u68C0\u6D4B\u5230\u65E7\u7248\u63D2\u4EF6\u300C${ui.conflictId}\u300D\u4ECD\u5728\u542F\u7528`),
-      element(
+  if (ui.hasConflict() && ui.conflictId) {
+    panel.append(
+      createConflictBanner(
         doc,
-        "p",
-        "",
+        ui.conflictId,
         "\u4E3A\u907F\u514D\u4E24\u4E2A\u63D2\u4EF6\u540C\u65F6\u6539\u5199 Obsidian \u754C\u9762\u9020\u6210\u51B2\u7A81\uFF0C\u672C\u63D2\u4EF6\u5DF2\u6682\u505C\u754C\u9762\u6C49\u5316\u3002\u8BF7\u524D\u5F80\u300C\u7B2C\u4E09\u65B9\u63D2\u4EF6\u300D\u505C\u7528\u65E7\u7248\u63D2\u4EF6\u5E76\u91CD\u65B0\u52A0\u8F7D Obsidian \u540E\u5373\u53EF\u542F\u7528\u3002"
       )
     );
-    panel.append(banner);
   }
   const status = ctx.statusCard(panel);
   new import_obsidian18.Setting(status).setName("\u542F\u7528\u5DF2\u4FDD\u5B58\u7684\u754C\u9762\u6C49\u5316").setDesc(
@@ -13856,45 +13904,26 @@ function renderUiPanel(panel, ctx, state) {
     true
   );
   pluginsCard.card.classList.add("pzn-ui-list-card");
-  const toolbar = element(doc, "div", "pzn-notes-toolbar");
-  const filterGroup = element(doc, "div", "pzn-filter-pills");
-  filterGroup.setAttribute("role", "group");
-  filterGroup.setAttribute("aria-label", "\u6309\u6C49\u5316\u72B6\u6001\u7B5B\u9009");
-  const makeFilterBtn = (mode, label) => {
-    const btn = element(doc, "button", "pzn-filter-pill", label);
-    btn.type = "button";
-    btn.dataset.filter = mode;
-    btn.setAttribute("aria-pressed", "false");
-    btn.addEventListener("click", () => {
+  const { toolbar, filterButtons, searchInput } = createFilterToolbar(doc, {
+    groupAriaLabel: "\u6309\u6C49\u5316\u72B6\u6001\u7B5B\u9009",
+    filters: [
+      ["untranslated", "\u672A\u6C49\u5316"],
+      ["translated", "\u5DF2\u6C49\u5316"],
+      ["all", "\u5168\u90E8"]
+    ],
+    searchPlaceholder: "\u641C\u7D22\u63D2\u4EF6\u540D\u79F0\u3001\u4E2D\u6587\u522B\u540D\u6216 ID",
+    searchAriaLabel: "\u641C\u7D22\u63D2\u4EF6\u6C49\u5316",
+    initialQuery: state.uiQuery,
+    onFilterChange: (mode) => {
       state.uiFilter = mode;
       renderPlugins();
-    });
-    filterGroup.append(btn);
-    return btn;
-  };
-  const filterButtons = {
-    untranslated: makeFilterBtn("untranslated", "\u672A\u6C49\u5316"),
-    translated: makeFilterBtn("translated", "\u5DF2\u6C49\u5316"),
-    all: makeFilterBtn("all", "\u5168\u90E8")
-  };
-  const searchInput = element(doc, "input", "pzn-notes-search");
-  searchInput.type = "search";
-  searchInput.placeholder = "\u641C\u7D22\u63D2\u4EF6\u540D\u79F0\u3001\u4E2D\u6587\u522B\u540D\u6216 ID";
-  searchInput.setAttribute("aria-label", "\u641C\u7D22\u63D2\u4EF6\u6C49\u5316");
-  searchInput.value = state.uiQuery;
-  searchInput.addEventListener("input", () => {
-    state.uiQuery = searchInput.value;
-    renderPlugins();
+    },
+    onQueryChange: (query) => {
+      state.uiQuery = query;
+      renderPlugins();
+    }
   });
-  toolbar.append(filterGroup, searchInput);
-  const uiProgress = element(doc, "div", "pzn-task");
-  const uiProgressText = element(doc, "span");
-  uiProgressText.setAttribute("role", "status");
-  const cancelBtn = element(doc, "button", "pzn-text-button", "\u53D6\u6D88");
-  cancelBtn.type = "button";
-  cancelBtn.addEventListener("click", () => ui.cancel());
-  uiProgress.append(uiProgressText, cancelBtn);
-  uiProgress.hidden = true;
+  const { container: uiProgress, text: uiProgressText } = createTaskProgressBar(doc, "\u53D6\u6D88", () => ui.cancel(), true);
   const listSummary = element(doc, "p", "pzn-notes-summary", "\u6B63\u5728\u672C\u5730\u8BC6\u522B\u63D2\u4EF6\u754C\u9762\u8BED\u8A00\u2026");
   listSummary.setAttribute("aria-live", "polite");
   const listGrid = element(doc, "div", "pzn-notes-grid pzn-ui-grid");
@@ -13960,64 +13989,53 @@ ${alias}`.toLowerCase().includes(query);
       const statusKey = !pack ? "untranslated" : pack.enabled ? "enabled" : "disabled";
       const badgeLabel = !pack ? "\u672A\u6C49\u5316" : pack.enabled ? "\u4E2D\u6587\u5DF2\u542F\u7528" : "\u5DF2\u6062\u590D\u82F1\u6587";
       const badgeClass = !pack ? "pzn-note-badge is-missing" : pack.enabled ? "pzn-note-badge is-enabled" : "pzn-note-badge";
-      const tile = element(doc, "article", "pzn-note-tile pzn-ui-tile");
-      tile.dataset.status = statusKey;
-      tile.dataset.pluginId = manifest.id;
-      const head = element(doc, "div", "pzn-note-tile-head");
-      const nameEl = element(doc, "div", "pzn-note-tile-name", manifest.name || manifest.id);
-      nameEl.title = `${manifest.name} (${manifest.id})`;
-      const badge = element(doc, "span", badgeClass, badgeLabel);
-      head.append(nameEl, badge);
-      const body = element(doc, "div", "pzn-note-tile-body");
-      if (alias) {
-        const aliasEl = element(doc, "div", "pzn-note-tile-alias", alias);
-        aliasEl.title = alias;
-        body.append(aliasEl);
-      }
       const descText = isThisRunning ? ui.progress || "\u6B63\u5728\u6C49\u5316\u754C\u9762\u2026" : !pack ? "\u672A\u6C49\u5316 \xB7 \u70B9\u51FB\u6C49\u5316\u5C06\u626B\u63CF\u5E76\u7FFB\u8BD1\u754C\u9762" : `\u5DF2\u4FDD\u5B58 ${count} \u6761\u8BCD\u6761`;
-      const descEl = element(doc, "p", !pack && !isThisRunning ? "pzn-note-tile-desc is-missing" : "pzn-note-tile-desc", descText);
-      descEl.title = descText;
-      body.append(descEl);
-      if (pack && pack.version !== manifest.version && !isThisRunning) {
-        body.append(element(doc, "span", "pzn-note-tile-hint", "\u63D2\u4EF6\u7248\u672C\u53D8\u5316\uFF0C\u53EF\u8865\u7FFB"));
-      }
-      const actions = element(doc, "div", "pzn-note-tile-actions");
-      const translateBtn = element(
-        doc,
-        "button",
-        "",
-        isThisRunning ? "\u6C49\u5316\u4E2D\u2026" : pack ? "\u8865\u7FFB\u65B0\u589E" : "\u6C49\u5316"
-      );
-      translateBtn.type = "button";
-      translateBtn.disabled = ui.hasConflict() || !!ui.busyId || state.isServiceBusy() || Boolean(p.activeRun);
-      translateBtn.addEventListener("click", async () => {
-        const job = ui.translatePlugin(manifest.id, () => renderPlugins());
-        renderPlugins();
-        try {
-          const r = await job;
-          new import_obsidian18.Notice(`${manifest.name}\uFF1A\u5DF2\u4FDD\u5B58 ${r.total} \u6761\uFF0C\u65B0\u589E\u7FFB\u8BD1 ${r.translated} \u6761`);
-        } catch (e) {
-          new import_obsidian18.Notice(e.message);
-        } finally {
-          renderPlugins();
-        }
+      const { tile, actions } = createPluginTile(doc, {
+        className: "pzn-ui-tile",
+        pluginId: manifest.id,
+        status: statusKey,
+        name: manifest.name,
+        badgeText: badgeLabel,
+        badgeClass,
+        alias,
+        description: descText,
+        descriptionMissing: !pack && !isThisRunning,
+        hint: pack && pack.version !== manifest.version && !isThisRunning ? "\u63D2\u4EF6\u7248\u672C\u53D8\u5316\uFF0C\u53EF\u8865\u7FFB" : void 0
       });
+      const translateBtn = createButton(
+        doc,
+        isThisRunning ? "\u6C49\u5316\u4E2D\u2026" : pack ? "\u8865\u7FFB\u65B0\u589E" : "\u6C49\u5316",
+        () => {
+          void (async () => {
+            const job = ui.translatePlugin(manifest.id, () => renderPlugins());
+            renderPlugins();
+            try {
+              const r = await job;
+              new import_obsidian18.Notice(`${manifest.name}\uFF1A\u5DF2\u4FDD\u5B58 ${r.total} \u6761\uFF0C\u65B0\u589E\u7FFB\u8BD1 ${r.translated} \u6761`);
+            } catch (e) {
+              new import_obsidian18.Notice(e.message);
+            } finally {
+              renderPlugins();
+            }
+          })();
+        }
+      );
+      translateBtn.disabled = ui.hasConflict() || !!ui.busyId || state.isServiceBusy() || Boolean(p.activeRun);
       actions.append(translateBtn);
       if (pack) {
-        const toggleBtn = element(doc, "button", "", pack.enabled ? "\u6062\u590D\u82F1\u6587" : "\u542F\u7528\u4E2D\u6587");
-        toggleBtn.type = "button";
-        toggleBtn.disabled = ui.hasConflict() || !!ui.busyId || Boolean(p.activeRun);
-        toggleBtn.addEventListener("click", async () => {
-          try {
-            await ui.setEnabled(manifest.id, !pack.enabled);
-            renderPlugins();
-          } catch (e) {
-            new import_obsidian18.Notice(e.message);
-          }
+        const toggleBtn = createButton(doc, pack.enabled ? "\u6062\u590D\u82F1\u6587" : "\u542F\u7528\u4E2D\u6587", () => {
+          void (async () => {
+            try {
+              await ui.setEnabled(manifest.id, !pack.enabled);
+              renderPlugins();
+            } catch (e) {
+              new import_obsidian18.Notice(e.message);
+            }
+          })();
         });
+        toggleBtn.disabled = ui.hasConflict() || !!ui.busyId || Boolean(p.activeRun);
         actions.append(toggleBtn);
       }
-      tile.append(head, body, actions);
       listGrid.append(tile);
     }
   };
@@ -14417,13 +14435,6 @@ var ChineseNotesSettings = class extends import_obsidian21.PluginSettingTab {
     root.replaceChildren();
     root.dataset.baIgnore = "";
     root.classList.add("pzn-settings");
-    const button = (parent, text, callback, className = "") => {
-      const el = element(doc, "button", className, text);
-      el.type = "button";
-      el.addEventListener("click", callback);
-      parent.append(el);
-      return el;
-    };
     const header = element(doc, "header", "pzn-header");
     const heading = new import_obsidian21.Setting(header).setName("Amos Extension Manager").setHeading();
     heading.settingEl.classList.add("pzn-title");
@@ -14441,7 +14452,8 @@ var ChineseNotesSettings = class extends import_obsidian21.PluginSettingTab {
       ["window", "\u8BBE\u7F6E\u7A97\u53E3\u5E03\u5C40"]
     ];
     for (const [index, [mode, title]] of modes.entries()) {
-      const tab = button(tabs, title, () => this.setMode(mode), "pzn-mode-tab");
+      const tab = createButton(doc, title, () => this.setMode(mode), "pzn-mode-tab");
+      tabs.append(tab);
       tab.id = `pzn-tab-${mode}`;
       tab.setAttribute("role", "tab");
       tab.setAttribute("aria-controls", `pzn-panel-${mode}`);

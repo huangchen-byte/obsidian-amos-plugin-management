@@ -7,6 +7,7 @@ export {
   type ListEnhancerHost,
   type ListState,
   type SideItemMeta,
+  type SideState,
 } from "./list-enhancer";
 export {
   ROW_SELECTOR,

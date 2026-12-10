@@ -1,7 +1,13 @@
 import { Notice, Setting } from "obsidian";
 import { displayAlias, getNote } from "../notes/model";
-import { element } from "../shared";
+import { createButton, element } from "../shared";
 import { themeId } from "../ui-translator";
+import {
+  createConflictBanner,
+  createFilterToolbar,
+  createPluginTile,
+  createTaskProgressBar,
+} from "./components";
 import type { SettingsPanelContext } from "./types";
 
 export type UiFilterMode = "auto" | "untranslated" | "translated" | "all";
@@ -27,19 +33,14 @@ export function renderUiPanel(
   const p = ctx.owner;
   const ui = p.uiTranslator;
 
-  if (ui.hasConflict()) {
-    const banner = element(doc, "div", "ba-conflict-banner");
-    banner.setAttribute("role", "alert");
-    banner.append(
-      element(doc, "strong", "", `检测到旧版插件「${ui.conflictId}」仍在启用`),
-      element(
+  if (ui.hasConflict() && ui.conflictId) {
+    panel.append(
+      createConflictBanner(
         doc,
-        "p",
-        "",
+        ui.conflictId,
         "为避免两个插件同时改写 Obsidian 界面造成冲突，本插件已暂停界面汉化。请前往「第三方插件」停用旧版插件并重新加载 Obsidian 后即可启用。",
       ),
     );
-    panel.append(banner);
   }
 
   const status = ctx.statusCard(panel);
@@ -142,48 +143,27 @@ export function renderUiPanel(
   );
   pluginsCard.card.classList.add("pzn-ui-list-card");
 
-  const toolbar = element(doc, "div", "pzn-notes-toolbar");
-  const filterGroup = element(doc, "div", "pzn-filter-pills");
-  filterGroup.setAttribute("role", "group");
-  filterGroup.setAttribute("aria-label", "按汉化状态筛选");
-
-  const makeFilterBtn = (mode: ResolvedUiFilter, label: string) => {
-    const btn = element(doc, "button", "pzn-filter-pill", label);
-    btn.type = "button";
-    btn.dataset.filter = mode;
-    btn.setAttribute("aria-pressed", "false");
-    btn.addEventListener("click", () => {
+  const { toolbar, filterButtons, searchInput } = createFilterToolbar<ResolvedUiFilter>(doc, {
+    groupAriaLabel: "按汉化状态筛选",
+    filters: [
+      ["untranslated", "未汉化"],
+      ["translated", "已汉化"],
+      ["all", "全部"],
+    ],
+    searchPlaceholder: "搜索插件名称、中文别名或 ID",
+    searchAriaLabel: "搜索插件汉化",
+    initialQuery: state.uiQuery,
+    onFilterChange: (mode) => {
       state.uiFilter = mode;
       renderPlugins();
-    });
-    filterGroup.append(btn);
-    return btn;
-  };
-  const filterButtons: Record<ResolvedUiFilter, HTMLButtonElement> = {
-    untranslated: makeFilterBtn("untranslated", "未汉化"),
-    translated: makeFilterBtn("translated", "已汉化"),
-    all: makeFilterBtn("all", "全部"),
-  };
-
-  const searchInput = element(doc, "input", "pzn-notes-search");
-  searchInput.type = "search";
-  searchInput.placeholder = "搜索插件名称、中文别名或 ID";
-  searchInput.setAttribute("aria-label", "搜索插件汉化");
-  searchInput.value = state.uiQuery;
-  searchInput.addEventListener("input", () => {
-    state.uiQuery = searchInput.value;
-    renderPlugins();
+    },
+    onQueryChange: (query) => {
+      state.uiQuery = query;
+      renderPlugins();
+    },
   });
-  toolbar.append(filterGroup, searchInput);
 
-  const uiProgress = element(doc, "div", "pzn-task");
-  const uiProgressText = element(doc, "span");
-  uiProgressText.setAttribute("role", "status");
-  const cancelBtn = element(doc, "button", "pzn-text-button", "取消");
-  cancelBtn.type = "button";
-  cancelBtn.addEventListener("click", () => ui.cancel());
-  uiProgress.append(uiProgressText, cancelBtn);
-  uiProgress.hidden = true;
+  const { container: uiProgress, text: uiProgressText } = createTaskProgressBar(doc, "取消", () => ui.cancel(), true);
 
   const listSummary = element(doc, "p", "pzn-notes-summary", "正在本地识别插件界面语言…");
   listSummary.setAttribute("aria-live", "polite");
@@ -276,75 +256,61 @@ export function renderUiPanel(
           ? "pzn-note-badge is-enabled"
           : "pzn-note-badge";
 
-      const tile = element(doc, "article", "pzn-note-tile pzn-ui-tile");
-      tile.dataset.status = statusKey;
-      tile.dataset.pluginId = manifest.id;
-
-      const head = element(doc, "div", "pzn-note-tile-head");
-      const nameEl = element(doc, "div", "pzn-note-tile-name", manifest.name || manifest.id);
-      nameEl.title = `${manifest.name} (${manifest.id})`;
-      const badge = element(doc, "span", badgeClass, badgeLabel);
-      head.append(nameEl, badge);
-
-      const body = element(doc, "div", "pzn-note-tile-body");
-      if (alias) {
-        const aliasEl = element(doc, "div", "pzn-note-tile-alias", alias);
-        aliasEl.title = alias;
-        body.append(aliasEl);
-      }
-
       const descText = isThisRunning
         ? ui.progress || "正在汉化界面…"
         : !pack
           ? "未汉化 · 点击汉化将扫描并翻译界面"
           : `已保存 ${count} 条词条`;
-      const descEl = element(doc, "p", !pack && !isThisRunning ? "pzn-note-tile-desc is-missing" : "pzn-note-tile-desc", descText);
-      descEl.title = descText;
-      body.append(descEl);
 
-      if (pack && pack.version !== manifest.version && !isThisRunning) {
-        body.append(element(doc, "span", "pzn-note-tile-hint", "插件版本变化，可补翻"));
-      }
-
-      const actions = element(doc, "div", "pzn-note-tile-actions");
-      const translateBtn = element(
-        doc,
-        "button",
-        "",
-        isThisRunning ? "汉化中…" : pack ? "补翻新增" : "汉化",
-      );
-      translateBtn.type = "button";
-      translateBtn.disabled = ui.hasConflict() || !!ui.busyId || state.isServiceBusy() || Boolean(p.activeRun);
-      translateBtn.addEventListener("click", async () => {
-        const job = ui.translatePlugin(manifest.id, () => renderPlugins());
-        renderPlugins();
-        try {
-          const r = await job;
-          new Notice(`${manifest.name}：已保存 ${r.total} 条，新增翻译 ${r.translated} 条`);
-        } catch (e) {
-          new Notice((e as Error).message);
-        } finally {
-          renderPlugins();
-        }
+      const { tile, actions } = createPluginTile(doc, {
+        className: "pzn-ui-tile",
+        pluginId: manifest.id,
+        status: statusKey,
+        name: manifest.name,
+        badgeText: badgeLabel,
+        badgeClass,
+        alias,
+        description: descText,
+        descriptionMissing: !pack && !isThisRunning,
+        hint: pack && pack.version !== manifest.version && !isThisRunning ? "插件版本变化，可补翻" : undefined,
       });
+
+      const translateBtn = createButton(
+        doc,
+        isThisRunning ? "汉化中…" : pack ? "补翻新增" : "汉化",
+        () => {
+          void (async () => {
+            const job = ui.translatePlugin(manifest.id, () => renderPlugins());
+            renderPlugins();
+            try {
+              const r = await job;
+              new Notice(`${manifest.name}：已保存 ${r.total} 条，新增翻译 ${r.translated} 条`);
+            } catch (e) {
+              new Notice((e as Error).message);
+            } finally {
+              renderPlugins();
+            }
+          })();
+        },
+      );
+      translateBtn.disabled = ui.hasConflict() || !!ui.busyId || state.isServiceBusy() || Boolean(p.activeRun);
       actions.append(translateBtn);
 
       if (pack) {
-        const toggleBtn = element(doc, "button", "", pack.enabled ? "恢复英文" : "启用中文");
-        toggleBtn.type = "button";
-        toggleBtn.disabled = ui.hasConflict() || !!ui.busyId || Boolean(p.activeRun);
-        toggleBtn.addEventListener("click", async () => {
-          try {
-            await ui.setEnabled(manifest.id, !pack.enabled);
-            renderPlugins();
-          } catch (e) {
-            new Notice((e as Error).message);
-          }
+        const toggleBtn = createButton(doc, pack.enabled ? "恢复英文" : "启用中文", () => {
+          void (async () => {
+            try {
+              await ui.setEnabled(manifest.id, !pack.enabled);
+              renderPlugins();
+            } catch (e) {
+              new Notice((e as Error).message);
+            }
+          })();
         });
+        toggleBtn.disabled = ui.hasConflict() || !!ui.busyId || Boolean(p.activeRun);
         actions.append(toggleBtn);
       }
 
-      tile.append(head, body, actions);
       listGrid.append(tile);
     }
   };

@@ -13,6 +13,7 @@ import type {
 } from "../fingertip";
 import { SERVICES } from "../services";
 import { element } from "../shared";
+import { createConflictBanner } from "./components";
 import type { SettingsPanelContext } from "./types";
 
 /**
@@ -53,19 +54,14 @@ export function renderFingertipPanel(panel: HTMLElement, ctx: SettingsPanelConte
 
     bannerHost.replaceChildren();
     bannerHost.hidden = !conflict;
-    if (conflict) {
-      const banner = element(doc, "div", "ba-conflict-banner");
-      banner.setAttribute("role", "alert");
-      banner.append(
-        element(doc, "strong", "", `检测到旧版插件「${p.fingertip.conflictId}」仍在启用`),
-        element(
+    if (conflict && p.fingertip.conflictId) {
+      bannerHost.append(
+        createConflictBanner(
           doc,
-          "p",
-          "",
+          p.fingertip.conflictId,
           "为避免两个插件同时响应划词并弹出重复悬浮窗，本插件已暂停划词查译。请前往「第三方插件」停用旧版插件并重新加载 Obsidian 后即可启用。",
         ),
       );
-      bannerHost.append(banner);
     }
 
     statusHost.replaceChildren();
