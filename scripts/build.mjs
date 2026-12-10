@@ -52,9 +52,23 @@ ${upstreamNotice}
 ${acornLicense.trim()}
  */`;
 
+const lazyBuiltinsJsonPlugin = {
+  name: "lazy-builtins-json",
+  setup(buildApi) {
+    buildApi.onLoad({ filter: /[\\/]builtins-data\.json$/ }, async (args) => {
+      const raw = await readFile(args.path, "utf8");
+      const compact = JSON.stringify(JSON.parse(raw));
+      return { contents: compact, loader: "text" };
+    });
+  },
+};
+
 await build({
   entryPoints: [path.join(root, "src/main.ts")],
   bundle: true,
+  minify: true,
+  charset: "utf8",
+  plugins: [lazyBuiltinsJsonPlugin],
   format: "cjs",
   platform: "browser",
   target: ["es2022", "safari15.6", "chrome100"],
