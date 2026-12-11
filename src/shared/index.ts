@@ -7,6 +7,7 @@ export {
   getAppSetting,
   getCurrentThemeName,
   getFloatingSplit,
+  getSettingDocument,
   hookMethod,
   type ObsidianAppInternals,
   type ObsidianPluginsInternals,

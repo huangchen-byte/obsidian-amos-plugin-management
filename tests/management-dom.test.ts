@@ -127,13 +127,30 @@ describe("PluginCardManager 卡片 DOM 挂载、更新与彻底卸载", () => {
       expect(mount.badge.textContent).toBe("启用中");
       expect(mount.installed.textContent).toBe("安装时间：2026/01/10");
       expect(mount.updated.textContent).toBe("更新时间：2026/03/05");
-      expect(row.querySelector(".pzn-release-button")).not.toBeNull();
+      expect(row.querySelector(".pzn-release-button")).toBeNull();
       expect(row.querySelector(".pzn-original .setting-item-description")?.textContent).toBe("Query your vault.");
 
       mount.updateChip.click();
       expect(openReleaseNotes).toHaveBeenCalledWith("dataview");
+      expect(mount.version.classList.contains("is-clickable")).toBe(true);
+      expect(mount.version.title).toContain("更新说明与版本历史");
+      mount.version.click();
+      expect(openReleaseNotes).toHaveBeenCalledWith("dataview", "history");
+      mount.version.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      expect(openReleaseNotes).toHaveBeenCalledTimes(3);
       mount.gear.click();
       expect(openPluginSettings).toHaveBeenCalledWith("dataview");
+
+      // Native .u-numeric version node is hidden cleanly and replaced in-place by clickable mount.version
+      const nativeNumeric = document.createElement("span");
+      nativeNumeric.className = "u-numeric";
+      nativeNumeric.textContent = "v0.5.68";
+      mount.nameEl.insertBefore(nativeNumeric, mount.version);
+      cards.updateRow(mount, { dataview: "0.5.70" });
+      expect(nativeNumeric.classList.contains("pzn-native-version-hidden")).toBe(true);
+      expect(mount.version.hidden).toBe(false);
+      expect(mount.version.previousElementSibling).toBe(nativeNumeric);
+      expect(mount.version.classList.contains("is-clickable")).toBe(true);
 
       // Unmount must restore original description and leave zero .pzn-* elements including .pzn-card-update
       cards.unmount(row, mount);

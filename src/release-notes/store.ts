@@ -1,9 +1,17 @@
 import { requestUrl, type App, type PluginManifest } from "obsidian";
 import { isRecord, safeReadJson } from "../shared";
 import {
+  COMMUNITY_PLUGINS_URL,
   RELEASE_API,
   RELEASE_CACHE_MAX,
+  RELEASE_HISTORY_MAX,
+  REPO_INDEX_TTL_MS,
+  compareVersions,
+  githubRepoFromUrl,
+  isValidRepo,
+  parseCommunityPluginRepos,
   parseReleaseList,
+  recentReleaseVersions,
   releaseTagCandidates,
   releaseVersionsInRange,
   sameTag,
@@ -12,8 +20,11 @@ import {
 
 export class ReleaseNotesStore {
   entries: Record<string, ReleaseNoteItem> = Object.create(null);
+  repos: Record<string, string> = Object.create(null);
+  repoIndexFetchedAt = 0;
   loaded = false;
   pending: Promise<void> | null = null;
+  private repoIndexPending: Promise<Record<string, string>> | null = null;
 
   constructor(private plugin: { app: App; manifest?: PluginManifest }) {}
 
@@ -37,6 +48,21 @@ export class ReleaseNotesStore {
               }
             }
           }
+          if (isRecord(parsed) && isRecord(parsed.repos)) {
+            for (const [id, repo] of Object.entries(parsed.repos)) {
+              if (id && isValidRepo(repo)) {
+                this.repos[id] = repo.trim();
+              }
+            }
+          }
+          if (
+            isRecord(parsed) &&
+            typeof parsed.repoIndexFetchedAt === "number" &&
+            Number.isFinite(parsed.repoIndexFetchedAt) &&
+            parsed.repoIndexFetchedAt > 0
+          ) {
+            this.repoIndexFetchedAt = parsed.repoIndexFetchedAt;
+          }
         }
       } catch {
         // Ignore broken release-notes cache and re-fetch on demand.
@@ -52,10 +78,79 @@ export class ReleaseNotesStore {
     const keys = Object.keys(this.entries).sort((a, b) => (this.entries[b].savedAt || 0) - (this.entries[a].savedAt || 0));
     for (const stale of keys.slice(RELEASE_CACHE_MAX)) delete this.entries[stale];
     try {
-      await adapter.write(this.filePath, JSON.stringify({ entries: this.entries }, null, 2));
+      await adapter.write(
+        this.filePath,
+        JSON.stringify(
+          {
+            entries: this.entries,
+            repos: this.repos,
+            repoIndexFetchedAt: this.repoIndexFetchedAt,
+          },
+          null,
+          2,
+        ),
+      );
     } catch {
       // Cache persistence is best-effort.
     }
+  }
+
+  rememberRepo(id: string, repo: string): void {
+    if (id && isValidRepo(repo)) {
+      this.repos[id] = repo.trim();
+    }
+  }
+
+  async fetchCommunityRepos(force = false): Promise<Record<string, string>> {
+    await this.load();
+    if (
+      !force &&
+      this.repoIndexFetchedAt > 0 &&
+      Date.now() - this.repoIndexFetchedAt < REPO_INDEX_TTL_MS &&
+      Object.keys(this.repos).length > 0
+    ) {
+      return this.repos;
+    }
+    if (this.repoIndexPending) return this.repoIndexPending;
+    this.repoIndexPending = (async () => {
+      try {
+        const response = await requestUrl({ url: COMMUNITY_PLUGINS_URL, throw: false });
+        if (response.status === 200) {
+          const parsed = safeReadJson(response);
+          if (parsed.ok) {
+            const index = parseCommunityPluginRepos(parsed.value);
+            Object.assign(this.repos, index);
+            this.repoIndexFetchedAt = Date.now();
+            await this.persist();
+          }
+        }
+      } catch {
+        // Network failures fall back to cached repos.
+      } finally {
+        this.repoIndexPending = null;
+      }
+      return this.repos;
+    })();
+    return this.repoIndexPending;
+  }
+
+  async resolveRepo(id: string, options?: { knownRepo?: string; authorUrl?: string }): Promise<string> {
+    if (options?.knownRepo && isValidRepo(options.knownRepo)) {
+      this.rememberRepo(id, options.knownRepo);
+      return options.knownRepo.trim();
+    }
+    await this.load();
+    const cached = this.repos[id];
+    if (isValidRepo(cached)) return cached.trim();
+    await this.fetchCommunityRepos();
+    const fetched = this.repos[id];
+    if (isValidRepo(fetched)) return fetched.trim();
+    const fromAuthor = githubRepoFromUrl(options?.authorUrl);
+    if (fromAuthor) {
+      this.rememberRepo(id, fromAuthor);
+      return fromAuthor;
+    }
+    return "";
   }
 
   async resolve(repo: string, version: string): Promise<ReleaseNoteItem | null> {
@@ -99,11 +194,12 @@ export class ReleaseNotesStore {
     return null;
   }
 
-  async fromReleaseApi(repo: string): Promise<ReleaseNoteItem[] | null> {
+  async fromReleaseApi(repo: string, perPage = 100): Promise<ReleaseNoteItem[] | null> {
+    const size = Math.max(1, Math.min(100, Math.floor(perPage)));
     let response;
     try {
       response = await requestUrl({
-        url: `${RELEASE_API}/${repo}/releases?per_page=100`,
+        url: `${RELEASE_API}/${repo}/releases?per_page=${size}`,
         headers: { Accept: "application/vnd.github+json" },
         throw: false,
       });
@@ -168,6 +264,42 @@ export class ReleaseNotesStore {
     const result: ReleaseNoteItem[] = [];
     for (const note of selected) {
       const key = `${repo.toLowerCase()}@${note.tag || target || "latest"}`.toLowerCase();
+      const cached = this.entries[key];
+      if (cached?.tag && (cached.body || cached.html)) {
+        result.push({ ...cached, from: "cache" });
+        continue;
+      }
+      if (note.body || note.html) this.entries[key] = { ...note, repo, savedAt: Date.now() };
+      result.push({ ...note, from: "network" });
+    }
+    await this.persist();
+    return result;
+  }
+
+  async resolveHistory(
+    repo: string,
+    installedVersion = "",
+    limit = RELEASE_HISTORY_MAX,
+  ): Promise<ReleaseNoteItem[]> {
+    await this.load();
+    const network = (await this.fromReleaseApi(repo, limit)) || (await this.atomEntries(repo));
+    let selected = recentReleaseVersions(network, limit);
+    if (!selected.length) {
+      const cached = Object.keys(this.entries)
+        .filter((key) => key.toLowerCase().startsWith(`${repo.toLowerCase()}@`))
+        .map((key) => this.entries[key])
+        .sort((a, b) => compareVersions(b.tag, a.tag) || (b.savedAt || 0) - (a.savedAt || 0));
+      selected = recentReleaseVersions(cached, limit);
+    }
+    if (!selected.length) {
+      const single =
+        (installedVersion ? await this.resolve(repo, installedVersion) : null) ||
+        (await this.resolve(repo, ""));
+      return single ? [single] : [];
+    }
+    const result: ReleaseNoteItem[] = [];
+    for (const note of selected) {
+      const key = `${repo.toLowerCase()}@${note.tag || "latest"}`.toLowerCase();
       const cached = this.entries[key];
       if (cached?.tag && (cached.body || cached.html)) {
         result.push({ ...cached, from: "cache" });

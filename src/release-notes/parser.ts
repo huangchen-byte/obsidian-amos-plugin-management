@@ -1,5 +1,7 @@
 import { getAppPlugins, isRecord } from "../shared";
 
+export type ReleaseNotesMode = "update" | "history";
+
 export interface ReleaseNoteItem {
   kind: "markdown" | "html";
   body?: string;
@@ -14,6 +16,10 @@ export interface ReleaseNoteItem {
 }
 
 export const RELEASE_API = "https://api.github.com/repos";
+export const COMMUNITY_PLUGINS_URL =
+  "https://raw.githubusercontent.com/obsidianmd/obsidian-releases/master/community-plugins.json";
+export const REPO_INDEX_TTL_MS = 24 * 60 * 60 * 1000;
+export const RELEASE_HISTORY_MAX = 10;
 export const RELEASE_CACHE_MAX = 80;
 const RELEASE_ALLOWED_TAGS = new Set([
   "P",
@@ -52,6 +58,18 @@ const RELEASE_ALLOWED_TAGS = new Set([
   "SUMMARY",
 ]);
 const UPDATE_BUTTON_TEXT = /^(更新|升级|update)/i;
+const GITHUB_RESERVED_OWNERS = new Set([
+  "sponsors",
+  "orgs",
+  "settings",
+  "topics",
+  "collections",
+  "marketplace",
+  "explore",
+  "features",
+  "login",
+  "signup",
+]);
 
 export function pendingUpdates(app: unknown): Record<string, string> {
   const map: Record<string, string> = Object.create(null);
@@ -85,12 +103,77 @@ export function updateVersionOf(row: HTMLElement, updates: Record<string, string
   return match ? match[0] : "?";
 }
 
+export function isValidRepo(value: unknown): value is string {
+  return typeof value === "string" && /^[\w.-]+\/[\w.-]+$/.test(value.trim());
+}
+
+export function githubRepoFromUrl(value: unknown): string {
+  if (typeof value !== "string" || !value.trim()) return "";
+  let parsed: URL;
+  try {
+    parsed = new URL(value.trim());
+  } catch {
+    return "";
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return "";
+  const host = parsed.hostname.toLowerCase();
+  if (host !== "github.com" && host !== "www.github.com") return "";
+  const segments = parsed.pathname.split("/").filter(Boolean);
+  if (segments.length < 2) return "";
+  const owner = segments[0];
+  const repo = segments[1].replace(/\.git$/i, "");
+  if (GITHUB_RESERVED_OWNERS.has(owner.toLowerCase())) return "";
+  const candidate = `${owner}/${repo}`;
+  return isValidRepo(candidate) ? candidate : "";
+}
+
+export function parseCommunityPluginRepos(payload: unknown): Record<string, string> {
+  const map: Record<string, string> = Object.create(null);
+  if (!Array.isArray(payload)) return map;
+  for (const item of payload) {
+    if (!isRecord(item) || typeof item.id !== "string") continue;
+    const id = item.id.trim();
+    if (!id || !isValidRepo(item.repo)) continue;
+    map[id] = item.repo.trim();
+  }
+  return map;
+}
+
+export function recentReleaseVersions(
+  notes: ReleaseNoteItem[] | null | undefined,
+  limit = RELEASE_HISTORY_MAX,
+): ReleaseNoteItem[] {
+  const max = Math.max(1, limit);
+  const seen = new Set<string>();
+  const found: ReleaseNoteItem[] = [];
+  for (const note of Array.isArray(notes) ? notes : []) {
+    const tag = String(note?.tag || "").trim();
+    if (!tag) continue;
+    const norm = tag.toLowerCase().replace(/^v/i, "");
+    if (!norm || seen.has(norm)) continue;
+    seen.add(norm);
+    found.push(note);
+    if (found.length >= max) break;
+  }
+  return found;
+}
+
+export function findReleaseIndex(notes: ReleaseNoteItem[], installedVersion: string): number {
+  if (!notes.length || !installedVersion) return 0;
+  const exact = notes.findIndex((note) => sameTag(note.tag, installedVersion));
+  if (exact >= 0) return exact;
+  const targetNum = versionNumber(installedVersion);
+  if (!targetNum) return 0;
+  const byVersion = notes.findIndex((note) => versionNumber(note.tag) === targetNum);
+  return byVersion >= 0 ? byVersion : 0;
+}
+
 export function updateTargetOf(app: unknown, id: string): { repo: string; version: string } | null {
   const info = getAppPlugins(app)?.updates?.[id];
   if (!isRecord(info)) return null;
   const repo = typeof info.repo === "string" ? info.repo.trim() : "";
   const version = typeof info.version === "string" ? info.version.trim() : "";
-  if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo)) return null;
+  if (!isValidRepo(repo)) return null;
   return { repo, version };
 }
 

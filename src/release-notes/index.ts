@@ -1,10 +1,18 @@
 export {
+  COMMUNITY_PLUGINS_URL,
   RELEASE_API,
   RELEASE_CACHE_MAX,
+  RELEASE_HISTORY_MAX,
+  REPO_INDEX_TTL_MS,
   compareVersions,
+  findReleaseIndex,
   formatReleaseDate,
+  githubRepoFromUrl,
+  isValidRepo,
+  parseCommunityPluginRepos,
   parseReleaseList,
   pendingUpdates,
+  recentReleaseVersions,
   releaseSummary,
   releaseTagCandidates,
   releaseVersionsInRange,
@@ -15,6 +23,7 @@ export {
   updateVersionOf,
   versionNumber,
   type ReleaseNoteItem,
+  type ReleaseNotesMode,
 } from "./parser";
 export { ReleaseNotesStore } from "./store";
 export { ReleaseNotesModal, type ReleaseNotesModalHost } from "./modal";

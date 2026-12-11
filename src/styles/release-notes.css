@@ -48,6 +48,16 @@
   font-weight: var(--font-medium, 500);
 }
 
+.pzn-release-span.is-current {
+  background: color-mix(in srgb, var(--color-green) 16%, transparent);
+  color: var(--color-green);
+}
+
+.pzn-release-modal .pzn-text-button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
 .pzn-release-entry {
   padding-block: 10px;
   border-bottom: 1px solid var(--background-modifier-border);

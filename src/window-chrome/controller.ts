@@ -23,6 +23,7 @@ import {
 export interface WindowChromeHost {
   app: App;
   getDocuments(): Iterable<Document>;
+  onSettingOpen?: () => void;
 }
 
 /**
@@ -133,7 +134,13 @@ export class WindowChromeController {
     this.settingHooks.push(
       hookMethod(setting, "open", (next, receiver, args) => {
         this.restoreStorageKeyIfPending(setting);
-        return next.apply(receiver, args);
+        const result = next.apply(receiver, args);
+        try {
+          this.host.onSettingOpen?.();
+        } catch {
+          // Never block Obsidian settings open.
+        }
+        return result;
       }),
       hookMethod(setting, "close", (next, receiver, args) => {
         try {

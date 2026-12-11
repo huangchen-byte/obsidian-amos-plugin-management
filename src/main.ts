@@ -15,7 +15,7 @@ import {
   validText,
   type ActiveRun,
 } from "./notes";
-import { ReleaseNotesModal, ReleaseNotesStore, updateTargetOf } from "./release-notes";
+import { ReleaseNotesModal, ReleaseNotesStore, updateTargetOf, type ReleaseNotesMode } from "./release-notes";
 import {
   SERVICES,
   assertOriginKeySafe,
@@ -29,6 +29,7 @@ import { ChineseNotesSettings, type SettingsMode } from "./settings";
 import {
   getAppPlugins,
   getAppSetting,
+  getSettingDocument,
   isRecord,
   type InstalledManifestInfo,
   type ManagementConfig,
@@ -49,6 +50,7 @@ export default class PluginChineseNotes extends Plugin implements TranslatorHost
   settingsTab!: ChineseNotesSettings;
   uiTranslator!: UiTranslatorController;
   fingertip!: FingertipController;
+  private settingSyncTimers = new Set<number>();
 
   constructor(app: App, manifest: PluginManifest) {
     super(app, manifest);
@@ -92,7 +94,11 @@ export default class PluginChineseNotes extends Plugin implements TranslatorHost
     }
     if (!this.windowChrome) {
       this.windowChrome = new WindowChromeController(
-        { app: this.app, getDocuments: () => this.listEnhancer?.documents.keys() ?? [] },
+        {
+          app: this.app,
+          getDocuments: () => this.listEnhancer?.documents.keys() ?? [],
+          onSettingOpen: () => this.scheduleSettingSync(),
+        },
         this.data.window,
       );
     }
@@ -142,7 +148,7 @@ export default class PluginChineseNotes extends Plugin implements TranslatorHost
         installedManifests: () => this.installedManifests(),
         saveManagement: (change) => this.saveManagement(change),
         openGroupManager: () => this.openGroupManager(),
-        openReleaseNotes: (id) => this.openReleaseNotes(id),
+        openReleaseNotes: (id, mode) => this.openReleaseNotes(id, mode),
         openPluginSettings: (id) => this.openPluginSettings(id),
       });
     }
@@ -270,11 +276,29 @@ export default class PluginChineseNotes extends Plugin implements TranslatorHost
     this.notifyUI();
   }
 
+  private scheduleSettingSync(): void {
+    if (this.stopped) return;
+    this.syncActiveDocument();
+    if (typeof window === "undefined") return;
+    for (const delay of [0, 32]) {
+      const timer = window.setTimeout(() => {
+        this.settingSyncTimers.delete(timer);
+        if (!this.stopped) this.syncActiveDocument();
+      }, delay);
+      this.settingSyncTimers.add(timer);
+    }
+  }
+
   syncActiveDocument(): void {
     if (this.stopped) return;
     if (typeof activeDocument !== "undefined") {
       this.watchDocument(activeDocument);
       this.uiTranslator?.watch(activeDocument);
+    }
+    const settingDoc = getSettingDocument(this.app);
+    if (settingDoc) {
+      this.watchDocument(settingDoc);
+      this.uiTranslator?.watch(settingDoc);
     }
     for (const doc of this.listEnhancer.documents.keys()) {
       if (doc.defaultView?.closed) this.unwatchDocument(doc);
@@ -358,10 +382,24 @@ export default class PluginChineseNotes extends Plugin implements TranslatorHost
     }
   }
 
-  openReleaseNotes(id: string): void {
+  openReleaseNotes(id: string, mode: ReleaseNotesMode = "update"): void {
     const target = updateTargetOf(this.app, id);
     const manifests = getAppPlugins(this.app)?.manifests;
-    const name = manifests?.[id]?.name || id;
+    const manifest = manifests?.[id];
+    const name = manifest?.name || id;
+    const installedVersion = this.listEnhancer.managementCatalog?.get(id)?.version || manifest?.version || "";
+    if (target?.repo) this.releaseNotes.rememberRepo(id, target.repo);
+    if (mode === "history") {
+      new ReleaseNotesModal(this, {
+        id,
+        name,
+        repo: target?.repo,
+        installedVersion,
+        authorUrl: manifest?.authorUrl,
+        mode: "history",
+      }).open();
+      return;
+    }
     if (!target) {
       new Notice("暂未拿到该插件的仓库信息，请先点「检查更新」，或到 GitHub 直接查看");
       return;
@@ -370,7 +408,6 @@ export default class PluginChineseNotes extends Plugin implements TranslatorHost
       new Notice("暂不知道该更新到哪个版本，请先点「检查更新」");
       return;
     }
-    const installedVersion = this.listEnhancer.managementCatalog?.get(id)?.version || manifests?.[id]?.version || "";
     new ReleaseNotesModal(this, { id, name, repo: target.repo, version: target.version, installedVersion }).open();
   }
 
@@ -469,6 +506,10 @@ export default class PluginChineseNotes extends Plugin implements TranslatorHost
 
   dispose(): void {
     this.stopped = true;
+    if (typeof window !== "undefined") {
+      for (const timer of this.settingSyncTimers) window.clearTimeout(timer);
+    }
+    this.settingSyncTimers.clear();
     this.cancelTask();
     this.uiTranslator?.dispose();
     this.fingertip?.dispose();

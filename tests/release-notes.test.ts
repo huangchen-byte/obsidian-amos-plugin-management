@@ -1,11 +1,17 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import {
+  COMMUNITY_PLUGINS_URL,
+  RELEASE_HISTORY_MAX,
   ReleaseNotesModal,
   ReleaseNotesStore,
   compareVersions,
+  findReleaseIndex,
+  githubRepoFromUrl,
+  parseCommunityPluginRepos,
   parseReleaseList,
   pendingUpdates,
+  recentReleaseVersions,
   releaseSummary,
   releaseTagCandidates,
   releaseVersionsInRange,
@@ -130,6 +136,50 @@ describe("更新说明与跨版本范围解析", () => {
     expect(imgs[0].getAttribute("loading")).toBe("lazy");
     expect(imgs[1].hasAttribute("src")).toBe(false);
   });
+
+  test("githubRepoFromUrl、社区插件索引解析与历史版本去重定位", () => {
+    expect(githubRepoFromUrl("https://github.com/huangchen-byte/obsidian-amos-plugin-management")).toBe(
+      "huangchen-byte/obsidian-amos-plugin-management",
+    );
+    expect(githubRepoFromUrl("https://www.github.com/a/b.git")).toBe("a/b");
+    expect(githubRepoFromUrl("https://github.com/huangchen-byte")).toBe("");
+    expect(githubRepoFromUrl("https://github.com/sponsors/someone")).toBe("");
+    expect(githubRepoFromUrl("https://example.com/a/b")).toBe("");
+    expect(githubRepoFromUrl("not-a-url")).toBe("");
+
+    expect(
+      parseCommunityPluginRepos([
+        { id: "dataview", repo: "blacksmithgu/obsidian-dataview" },
+        { id: "bad", repo: "invalid repo" },
+        { id: "", repo: "a/b" },
+        null,
+      ]),
+    ).toEqual({
+      dataview: "blacksmithgu/obsidian-dataview",
+    });
+
+    const history = recentReleaseVersions(
+      [
+        { kind: "markdown", tag: "v1.3.0", body: "3" },
+        { kind: "markdown", tag: "1.3.0", body: "dup" },
+        { kind: "markdown", tag: "v1.2.0", body: "2" },
+        { kind: "markdown", tag: "v1.1.0", body: "1" },
+        { kind: "markdown", tag: "", body: "empty" },
+      ],
+      2,
+    );
+    expect(history.map((n) => n.tag)).toEqual(["v1.3.0", "v1.2.0"]);
+
+    const fullHistory = [
+      { kind: "markdown" as const, tag: "v1.3.0", body: "3" },
+      { kind: "markdown" as const, tag: "v1.2.0", body: "2" },
+      { kind: "markdown" as const, tag: "v1.1.0", body: "1" },
+    ];
+    expect(findReleaseIndex(fullHistory, "1.2.0")).toBe(1);
+    expect(findReleaseIndex(fullHistory, "1.2.0-beta.1")).toBe(1);
+    expect(findReleaseIndex(fullHistory, "9.9.9")).toBe(0);
+    expect(findReleaseIndex([], "1.0.0")).toBe(0);
+  });
 });
 
 describe("ReleaseNotesStore 网络抓取、Atom 降级、缓存淘汰与弹窗翻页", () => {
@@ -242,5 +292,130 @@ describe("ReleaseNotesStore 网络抓取、Atom 降级、缓存淘汰与弹窗�
     release();
     await Promise.resolve();
     expect(abortedModal.contentEl.childElementCount).toBe(0);
+  });
+
+  test("ReleaseNotesStore.resolveRepo 支持社区索引缓存持久化与 authorUrl 兜底", async () => {
+    const { plugin, files } = createTestHost();
+    const store = new ReleaseNotesStore(plugin);
+
+    expect(await store.resolveRepo("p1", { knownRepo: "owner/p1" })).toBe("owner/p1");
+    expect(store.repos.p1).toBe("owner/p1");
+
+    let fetchCount = 0;
+    setRequestHandler(async (opts) => {
+      const url = (opts as { url: string }).url;
+      if (url === COMMUNITY_PLUGINS_URL) {
+        fetchCount += 1;
+        return {
+          status: 200,
+          json: [{ id: "dataview", repo: "blacksmithgu/obsidian-dataview" }],
+        };
+      }
+      return { status: 404, json: {} };
+    });
+
+    expect(await store.resolveRepo("dataview")).toBe("blacksmithgu/obsidian-dataview");
+    expect(fetchCount).toBe(1);
+    expect(files.has(store.filePath)).toBe(true);
+
+    // Second lookup reads cached repo without hitting network
+    setRequestHandler(async () => {
+      throw new Error("should not fetch network when repo cached");
+    });
+    const reloaded = new ReleaseNotesStore(plugin);
+    expect(await reloaded.resolveRepo("dataview")).toBe("blacksmithgu/obsidian-dataview");
+
+    // Non-community plugin falls back to authorUrl when it points to a repo
+    expect(
+      await reloaded.resolveRepo("custom", {
+        authorUrl: "https://github.com/custom-org/custom-plugin",
+      }),
+    ).toBe("custom-org/custom-plugin");
+    // Pure profile URL must not be treated as a repo
+    expect(
+      await reloaded.resolveRepo("profile-only", {
+        authorUrl: "https://github.com/custom-org",
+      }),
+    ).toBe("");
+  });
+
+  test("ReleaseNotesStore.resolveHistory 支持 API、Atom 与本地缓存降级", async () => {
+    expect(RELEASE_HISTORY_MAX).toBe(10);
+    const { plugin } = createTestHost();
+    const store = new ReleaseNotesStore(plugin);
+
+    setRequestHandler(async (opts) => {
+      const url = (opts as { url: string }).url;
+      if (url.includes("/releases?per_page=10")) {
+        return {
+          status: 200,
+          json: [
+            { tag_name: "v0.9.0", body: "Latest 0.9.0", published_at: "2026-12-11T00:00:00Z" },
+            { tag_name: "v0.8.9", body: "Prev 0.8.9", published_at: "2026-12-01T00:00:00Z" },
+          ],
+        };
+      }
+      return { status: 404, json: {} };
+    });
+
+    const notes = await store.resolveHistory("huangchen-byte/demo", "0.9.0");
+    expect(notes.map((n) => n.tag)).toEqual(["v0.9.0", "v0.8.9"]);
+    expect(notes[0].from).toBe("network");
+
+    // Offline fallback reads cached entries sorted by version desc
+    setRequestHandler(async () => {
+      throw new Error("offline");
+    });
+    const offline = await store.resolveHistory("huangchen-byte/demo", "0.8.9");
+    expect(offline.map((n) => n.tag)).toEqual(["v0.9.0", "v0.8.9"]);
+    expect(offline[0].from).toBe("cache");
+  });
+
+  test("ReleaseNotesModal 在 history 模式下定位当前版本、支持翻页并处理无仓库空态", async () => {
+    const { plugin } = createTestHost();
+    plugin.releaseNotes.resolveRepo = vi.fn(async () => "a/b");
+    plugin.releaseNotes.resolveHistory = vi.fn(async () => [
+      { kind: "markdown" as const, tag: "v1.3.0", body: "Newest 1.3.0", publishedAt: "2026-12-10T00:00:00Z" },
+      { kind: "markdown" as const, tag: "v1.2.0", body: "Installed 1.2.0", publishedAt: "2026-11-20T00:00:00Z" },
+    ]);
+
+    const modal = new ReleaseNotesModal(plugin, {
+      id: "demo",
+      name: "Demo",
+      installedVersion: "1.2.0",
+      mode: "history",
+    });
+    modal.open();
+
+    await vi.waitFor(() => {
+      expect(modal.contentEl.querySelector(".pzn-release-version")?.textContent).toBe("v1.2.0");
+      expect(modal.contentEl.querySelector(".pzn-release-span")?.textContent).toBe("当前已安装");
+      expect(modal.contentEl.querySelector(".pzn-release-span")?.classList.contains("is-current")).toBe(true);
+      expect(modal.contentEl.querySelector(".pzn-release-repo")?.textContent).toBe("a/b");
+    });
+
+    const [prevBtn] = [...modal.contentEl.querySelectorAll<HTMLButtonElement>(".pzn-release-nav")];
+    prevBtn.click();
+    await vi.waitFor(() => {
+      expect(modal.contentEl.querySelector(".pzn-release-version")?.textContent).toBe("v1.3.0");
+      expect(modal.contentEl.querySelector(".pzn-release-span")?.textContent).toBe("最新版本");
+      expect(modal.contentEl.querySelector(".pzn-release-span")?.classList.contains("is-current")).toBe(false);
+    });
+    modal.close();
+
+    // Missing repo shows friendly message and disables browser button
+    plugin.releaseNotes.resolveRepo = vi.fn(async () => "");
+    const missingModal = new ReleaseNotesModal(plugin, {
+      id: "local-only",
+      name: "Local Only",
+      installedVersion: "1.0.0",
+      mode: "history",
+    });
+    missingModal.open();
+    await vi.waitFor(() => {
+      expect(missingModal.contentEl.querySelector(".pzn-release-body")?.textContent).toContain("暂未找到");
+    });
+    expect(missingModal.contentEl.querySelector<HTMLButtonElement>(".pzn-text-button")?.disabled).toBe(true);
+    missingModal.close();
   });
 });

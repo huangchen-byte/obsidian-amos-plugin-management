@@ -1,18 +1,19 @@
 import type { App, PluginManifest } from "obsidian";
 
 export interface PopoutWindowRecord {
-  win?: { closed?: boolean };
+  win?: { closed?: boolean; document?: Document };
 }
 
 export interface ObsidianSettingInternals {
   activeTab?: { id: string; containerEl?: HTMLElement };
   modalEl?: HTMLElement;
+  win?: { closed?: boolean; document?: Document };
   popoutStorageKey?: string | null;
   popout?: PopoutWindowRecord | null;
   open?: (...args: unknown[]) => unknown;
   close?: (...args: unknown[]) => unknown;
   openTabById?: (id: string) => unknown;
-  getPopoutWindow?: () => { closed?: boolean } | null;
+  getPopoutWindow?: () => { closed?: boolean; document?: Document } | null;
   isInPopoutWindow?: () => boolean;
 }
 
@@ -31,6 +32,23 @@ export interface ObsidianAppInternals {
 
 export function getAppSetting(app: App | unknown): ObsidianSettingInternals | null {
   return (app as ObsidianAppInternals | null | undefined)?.setting ?? null;
+}
+
+export function getSettingDocument(app: App | unknown): Document | null {
+  const setting = getAppSetting(app);
+  if (!setting) return null;
+  const popoutWin = typeof setting.getPopoutWindow === "function" ? setting.getPopoutWindow() : null;
+  const candidates: Array<Document | undefined | null> = [
+    popoutWin && !popoutWin.closed ? popoutWin.document : null,
+    setting.popout?.win && !setting.popout.win.closed ? setting.popout.win.document : null,
+    setting.win && !setting.win.closed ? setting.win.document : null,
+    setting.modalEl?.ownerDocument,
+    setting.activeTab?.containerEl?.ownerDocument,
+  ];
+  for (const doc of candidates) {
+    if (doc && !doc.defaultView?.closed) return doc;
+  }
+  return null;
 }
 
 export function getAppPlugins(app: App | unknown): ObsidianPluginsInternals | null {

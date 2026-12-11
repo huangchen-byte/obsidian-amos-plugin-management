@@ -129,10 +129,33 @@
   line-height: 1.45;
 }
 
+.pzn-plugin-list .setting-item-name > .pzn-native-version-hidden {
+  display: none !important;
+}
+
 .pzn-card-version {
   color: var(--text-faint);
   font-size: var(--font-ui-smaller);
   font-variant-numeric: tabular-nums;
+}
+
+.pzn-card-version.is-clickable {
+  padding: 0 2px;
+  border-bottom: 1px dashed color-mix(in srgb, var(--text-faint) 75%, transparent);
+  border-radius: 3px;
+  cursor: pointer;
+  transition: color .12s ease, border-color .12s ease, background-color .12s ease;
+}
+
+.pzn-card-version.is-clickable:hover {
+  color: var(--text-accent);
+  border-bottom-color: var(--text-accent);
+  background: color-mix(in srgb, var(--text-accent) 10%, transparent);
+}
+
+.pzn-card-version.is-clickable:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 1px;
 }
 
 .pzn-card-badge {

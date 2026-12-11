@@ -1,7 +1,7 @@
 import { setIcon, type App } from "obsidian";
 import type { PluginData } from "../data";
 import { displayAlias, displayDescription, getNote, isChineseDescription } from "../notes";
-import { rowUpdateButton, updateTargetOf, updateVersionOf } from "../release-notes";
+import { updateTargetOf, updateVersionOf, type ReleaseNotesMode } from "../release-notes";
 import { element, formatDate, type InstalledManifestInfo, type ManagementConfig } from "../shared";
 import { ROW_SELECTOR, rowEnabled } from "./model";
 
@@ -19,8 +19,8 @@ export interface MountItem {
   details: HTMLDetailsElement;
   groupLabel: HTMLElement;
   groupSelect: HTMLSelectElement;
-  notesButton: HTMLButtonElement;
   version: HTMLElement;
+  nativeVersion: HTMLElement | null;
   updateChip: HTMLElement;
   badge: HTMLElement;
   dates: HTMLElement;
@@ -33,7 +33,7 @@ export interface CardViewHost {
   app: App;
   getData(): PluginData;
   getCatalog(): Map<string, InstalledManifestInfo>;
-  openReleaseNotes(id: string): void;
+  openReleaseNotes(id: string, mode?: ReleaseNotesMode): void;
   openPluginSettings(id: string): void;
   saveManagement(change: (current: ManagementConfig) => ManagementConfig): Promise<void>;
   managementAction(operation: () => Promise<void>): Promise<void>;
@@ -106,6 +106,21 @@ export class PluginCardManager {
     }
     const control = row.querySelector(".setting-item-control");
     const version = element(doc, "span", "pzn-card-version");
+    version.setAttribute("role", "button");
+    version.tabIndex = -1;
+    version.addEventListener("contextmenu", stop);
+    version.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!version.classList.contains("is-clickable")) return;
+      this.host.openReleaseNotes(id, "history");
+    });
+    version.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (version.classList.contains("is-clickable")) this.host.openReleaseNotes(id, "history");
+    });
     const updateChip = element(doc, "span", "pzn-card-update");
     const badge = element(doc, "span", "pzn-card-badge");
     updateChip.setAttribute("role", "button");
@@ -150,15 +165,6 @@ export class PluginCardManager {
           assignments: Object.assign(Object.create(null), m.assignments, { [id]: groupSelect.value }),
         })),
       );
-    const notesButton = element(doc, "button", "pzn-release-button pzn-manager", "更新说明");
-    notesButton.type = "button";
-    notesButton.title = "查看这次更新改了什么";
-    notesButton.addEventListener("contextmenu", stop);
-    notesButton.addEventListener("click", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      this.host.openReleaseNotes(id);
-    });
     control?.prepend(gear);
     control?.prepend(groupLabel);
     if (control) control.prepend(dates);
@@ -177,8 +183,8 @@ export class PluginCardManager {
       details,
       groupLabel,
       groupSelect,
-      notesButton,
       version,
+      nativeVersion: null,
       updateChip,
       badge,
       dates,
@@ -209,21 +215,38 @@ export class PluginCardManager {
     if (control && !control.contains(mount.groupLabel)) control.prepend(mount.groupLabel);
     if (control && !control.contains(mount.gear)) control.prepend(mount.gear);
     if (!mount.nameEl.contains(mount.alias)) mount.nameEl.append(mount.alias);
-    if (!mount.nameEl.contains(mount.version)) mount.nameEl.append(mount.version, mount.badge);
-    if (!mount.nameEl.contains(mount.updateChip)) mount.version.after(mount.updateChip);
+    const nativeVersion = mount.nameEl.querySelector<HTMLElement>(":scope > .u-numeric");
+    if (mount.nativeVersion && mount.nativeVersion !== nativeVersion) {
+      mount.nativeVersion.classList.remove("pzn-native-version-hidden");
+    }
+    mount.nativeVersion = nativeVersion;
+    const meta = this.host.getCatalog().get(mount.id);
+    const versionText = meta?.version ? `v${meta.version}` : (nativeVersion?.textContent || "").trim();
+    const hasVersion = Boolean(versionText);
+    if (nativeVersion && hasVersion) {
+      nativeVersion.classList.add("pzn-native-version-hidden");
+      if (mount.version.previousElementSibling !== nativeVersion) nativeVersion.after(mount.version);
+    } else {
+      nativeVersion?.classList.remove("pzn-native-version-hidden");
+      if (!mount.nameEl.contains(mount.version)) mount.nameEl.append(mount.version);
+    }
+    if (mount.version.nextElementSibling !== mount.updateChip) mount.version.after(mount.updateChip);
+    if (!mount.nameEl.contains(mount.badge)) mount.nameEl.append(mount.badge);
     if (control) {
       if (!control.contains(mount.dates)) control.prepend(mount.dates);
     } else if (!mount.row.contains(mount.dates)) {
       mount.box.after(mount.dates);
     }
-    const meta = this.host.getCatalog().get(mount.id);
     const enabled = rowEnabled(mount.row);
     const badgeText = enabled ? "启用中" : "已禁用";
     if (mount.badge.textContent !== badgeText) mount.badge.textContent = badgeText;
     mount.badge.classList.toggle("is-enabled", enabled);
-    const versionText = meta?.version ? `v${meta.version}` : "";
     mount.version.textContent = versionText;
-    mount.version.hidden = !versionText || Boolean(mount.nameEl.querySelector(":scope > .u-numeric"));
+    mount.version.hidden = !hasVersion;
+    mount.version.classList.toggle("is-clickable", hasVersion);
+    mount.version.tabIndex = hasVersion ? 0 : -1;
+    mount.version.setAttribute("aria-label", hasVersion ? `查看 ${mount.originalName} ${versionText} 的更新说明` : "");
+    mount.version.title = hasVersion ? `查看 ${versionText} 的更新说明与版本历史` : "";
     const updateVersion = updateVersionOf(mount.row, updateIndex || Object.create(null));
     const updateText = updateVersion && updateVersion !== "?" ? `↑ v${updateVersion}` : "待更新";
     mount.updateChip.textContent = updateVersion ? updateText : "";
@@ -241,12 +264,6 @@ export class PluginCardManager {
           ? `可更新至 v${updateVersion}`
           : "有新版本可用"
       : "";
-    const nativeUpdate = updatable ? rowUpdateButton(mount.row) : null;
-    if (nativeUpdate && nativeUpdate.parentElement) {
-      if (mount.notesButton.nextElementSibling !== nativeUpdate) nativeUpdate.before(mount.notesButton);
-    } else if (mount.notesButton.isConnected) {
-      mount.notesButton.remove();
-    }
     mount.installed.textContent = `安装时间：${formatDate(meta?.ctime)}`;
     mount.updated.textContent = `更新时间：${formatDate(meta?.mtime)}`;
     const note = getNote(data, mount.id);
@@ -272,9 +289,10 @@ export class PluginCardManager {
     row.classList.remove("pzn-numbered-row");
     mount.box.remove();
     mount.groupLabel.remove();
-    mount.notesButton.remove();
     mount.gear.remove();
     mount.dates.remove();
+    mount.nativeVersion?.classList.remove("pzn-native-version-hidden");
+    mount.nativeVersion = null;
     mount.version.remove();
     mount.updateChip.remove();
     mount.badge.remove();

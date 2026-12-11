@@ -1,6 +1,6 @@
 import { Notice, type App } from "obsidian";
 import type { PluginData } from "../data";
-import { pendingUpdates } from "../release-notes";
+import { pendingUpdates, type ReleaseNotesMode } from "../release-notes";
 import { getAppSetting, type InstalledManifestInfo, type ManagementConfig } from "../shared";
 import { PluginCardManager } from "./card-view";
 import { cleanListParent, refreshListParent, type ListState } from "./list-toolbar";
@@ -29,7 +29,7 @@ export interface ListEnhancerHost {
   installedManifests(): Promise<InstalledManifestInfo[]>;
   saveManagement(change: (current: ManagementConfig) => ManagementConfig): Promise<void>;
   openGroupManager(): void;
-  openReleaseNotes(id: string): void;
+  openReleaseNotes(id: string, mode?: ReleaseNotesMode): void;
   openPluginSettings(id: string): void;
 }
 
@@ -51,7 +51,7 @@ export class PluginListEnhancer {
       app: host.app,
       getData: () => host.getData(),
       getCatalog: () => this.managementCatalog,
-      openReleaseNotes: (id) => host.openReleaseNotes(id),
+      openReleaseNotes: (id, mode) => host.openReleaseNotes(id, mode),
       openPluginSettings: (id) => host.openPluginSettings(id),
       saveManagement: (change) => host.saveManagement(change),
       managementAction: (op) => this.managementAction(op),

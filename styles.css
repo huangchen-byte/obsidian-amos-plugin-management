@@ -100,6 +100,16 @@
   font-weight: var(--font-medium, 500);
 }
 
+.pzn-release-span.is-current {
+  background: color-mix(in srgb, var(--color-green) 16%, transparent);
+  color: var(--color-green);
+}
+
+.pzn-release-modal .pzn-text-button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
 .pzn-release-entry {
   padding-block: 10px;
   border-bottom: 1px solid var(--background-modifier-border);
@@ -992,9 +1002,7 @@
   font-size: var(--font-ui-smaller);
 }
 
-/* 排序放最左，状态/分组/管理分组靠右 */
-.pzn-list-controls > .pzn-sort-label { margin-inline-end: auto; }
-
+/* 排序/状态/分组左对齐，管理分组靠最右 */
 /* 每个筛选做成一枚胶囊：左边灰色字段名 + 右边无边框下拉 */
 .pzn-list-controls > .pzn-sort-label,
 .pzn-list-controls > .pzn-filter-label {
@@ -1028,8 +1036,9 @@
 .pzn-list-controls select.dropdown:hover { background-color: var(--background-modifier-hover); }
 .pzn-list-controls select.dropdown:focus { box-shadow: none; }
 
-/* 管理分组：描边主按钮，与三个筛选胶囊同高同圆角 */
+/* 管理分组：描边主按钮，与三个筛选胶囊同高同圆角，靠最右显示 */
 .pzn-list-controls > .pzn-manage-groups {
+  margin-inline-start: auto;
   height: 30px;
   padding: 0 14px;
   border: 1px solid var(--interactive-accent);
@@ -1167,26 +1176,6 @@
 
 .pzn-row-group select.dropdown:focus { box-shadow: none; }
 
-/* 「更新说明」按钮：贴在原生「更新」按钮左侧。
-   直接对齐原生按钮的尺寸与圆角（32px / radius-s / interactive-normal），
-   两颗按钮并排时像一个按钮组；做成胶囊反而会和右边的方形「更新」打架。
-   选择器要压过主题的 `.setting-item-control button`，否则背景色被主题改回去 */
-.pzn-plugin-list > .setting-item.pzn-numbered-row .pzn-release-button {
-  flex: 0 0 auto;
-  height: 32px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 5px;
-  background: var(--interactive-normal);
-  color: var(--text-normal);
-  font-size: var(--font-ui-small);
-  white-space: nowrap;
-}
-
-.pzn-plugin-list > .setting-item.pzn-numbered-row .pzn-release-button:hover {
-  background: var(--interactive-hover);
-  color: var(--text-normal);
-}
 .pzn-group-editor { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
 .pzn-group-name { flex: 1; min-width: 0; }
 .pzn-group-name input { width: 100%; }
@@ -1194,7 +1183,8 @@
 
 @media (max-width: 650px) {
   .pzn-row-group select.dropdown { max-width: 96px; }
-  .pzn-sort-label select { max-width: 170px; }
+  .pzn-sort-label select,
+  .pzn-filter-label select { max-width: 170px; }
 }
 
 /* ── 卡片网格（Better Manager 风格）：一行两个插件，含状态徽标与时间 ────────── */
@@ -1328,10 +1318,33 @@
   line-height: 1.45;
 }
 
+.pzn-plugin-list .setting-item-name > .pzn-native-version-hidden {
+  display: none !important;
+}
+
 .pzn-card-version {
   color: var(--text-faint);
   font-size: var(--font-ui-smaller);
   font-variant-numeric: tabular-nums;
+}
+
+.pzn-card-version.is-clickable {
+  padding: 0 2px;
+  border-bottom: 1px dashed color-mix(in srgb, var(--text-faint) 75%, transparent);
+  border-radius: 3px;
+  cursor: pointer;
+  transition: color .12s ease, border-color .12s ease, background-color .12s ease;
+}
+
+.pzn-card-version.is-clickable:hover {
+  color: var(--text-accent);
+  border-bottom-color: var(--text-accent);
+  background: color-mix(in srgb, var(--text-accent) 10%, transparent);
+}
+
+.pzn-card-version.is-clickable:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 1px;
 }
 
 .pzn-card-badge {

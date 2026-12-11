@@ -241,4 +241,39 @@ describe("设置窗口配置归一化与 WindowChromeController", () => {
       controller.dispose();
     }
   });
+
+  test("setting.open 触发 onSettingOpen 回调，且回调异常不阻断设置打开", () => {
+    const { app } = createTestHost();
+    let calls = 0;
+    let shouldThrow = false;
+    const setting = {
+      popoutStorageKey: null as string | null,
+      open(value: string) {
+        return `opened:${value}`;
+      },
+      close() {},
+    };
+    (app as unknown as { setting: typeof setting }).setting = setting;
+
+    const controller = new WindowChromeController({
+      app: app as never,
+      getDocuments: () => [],
+      onSettingOpen: () => {
+        calls += 1;
+        if (shouldThrow) throw new Error("sync failure");
+      },
+    });
+
+    try {
+      controller.applySettingsWindowMemory();
+      expect(setting.open("general")).toBe("opened:general");
+      expect(calls).toBe(1);
+
+      shouldThrow = true;
+      expect(setting.open("community-plugins")).toBe("opened:community-plugins");
+      expect(calls).toBe(2);
+    } finally {
+      controller.dispose();
+    }
+  });
 });

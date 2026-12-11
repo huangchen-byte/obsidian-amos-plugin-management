@@ -16,7 +16,7 @@ export const STATUS_OPTIONS: Array<[string, string]> = [
 ];
 
 export function optionsSelect(doc: Document, label: string, options: Array<[string, string]>) {
-  const wrapper = element(doc, "label", "pzn-sort-label");
+  const wrapper = element(doc, "label", "pzn-filter-label");
   wrapper.append(element(doc, "span", "pzn-filter-key", label));
   const select = element(doc, "select", "dropdown");
   setSelectOptions(select, options);

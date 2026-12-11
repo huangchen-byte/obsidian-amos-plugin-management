@@ -1,6 +1,16 @@
 import { Component, MarkdownRenderer, Modal, type App } from "obsidian";
 import { element } from "../shared";
-import { formatReleaseDate, releaseSummary, sanitizeReleaseHtml, type ReleaseNoteItem } from "./parser";
+import {
+  findReleaseIndex,
+  formatReleaseDate,
+  releaseSummary,
+  sameTag,
+  sanitizeReleaseHtml,
+  updateTargetOf,
+  versionNumber,
+  type ReleaseNoteItem,
+  type ReleaseNotesMode,
+} from "./parser";
 import type { ReleaseNotesStore } from "./store";
 
 export interface ReleaseNotesModalHost {
@@ -11,6 +21,7 @@ export interface ReleaseNotesModalHost {
 
 export class ReleaseNotesModal extends Modal {
   private closed = false;
+  private repo = "";
   private url = "";
   private notes: ReleaseNoteItem[] = [];
   private index = 0;
@@ -20,6 +31,7 @@ export class ReleaseNotesModal extends Modal {
     versionTag: HTMLElement;
     spanTag: HTMLElement;
     indexTag: HTMLElement;
+    repoTag: HTMLElement;
     dateTag: HTMLElement;
     body: HTMLElement;
     prevBtn: HTMLButtonElement;
@@ -29,32 +41,47 @@ export class ReleaseNotesModal extends Modal {
 
   constructor(
     private owner: ReleaseNotesModalHost,
-    private options: { id: string; name: string; repo: string; version: string; installedVersion?: string },
+    private options: {
+      id: string;
+      name: string;
+      repo?: string;
+      version?: string;
+      installedVersion?: string;
+      authorUrl?: string;
+      mode?: ReleaseNotesMode;
+    },
   ) {
     super(owner.app);
   }
 
   onOpen() {
     const { name, repo, version, installedVersion } = this.options;
+    const mode = this.options.mode ?? "update";
     this.closed = false;
-    this.setTitle(name || repo);
+    this.repo = repo?.trim() || "";
+    this.setTitle(name || this.repo || this.options.id);
     this.modalEl.classList.add("pzn-modal", "pzn-release-modal");
     this.contentEl.dataset.baIgnore = "";
     const doc = this.contentEl.ownerDocument;
     this.contentEl.replaceChildren();
 
     const meta = element(doc, "div", "pzn-release-meta");
-    const versionTag = element(
-      doc,
-      "span",
-      "pzn-release-version",
-      installedVersion ? `v${installedVersion} → v${version}` : version ? `v${version}` : "最新版本",
-    );
+    const initialVersion =
+      mode === "history"
+        ? installedVersion
+          ? `v${installedVersion}`
+          : "最新版本"
+        : installedVersion
+          ? `v${installedVersion} → v${version}`
+          : version
+            ? `v${version}`
+            : "最新版本";
+    const versionTag = element(doc, "span", "pzn-release-version", initialVersion);
     const spanTag = element(doc, "span", "pzn-release-span");
     spanTag.hidden = true;
     const indexTag = element(doc, "span", "pzn-release-index");
     indexTag.hidden = true;
-    const repoTag = element(doc, "span", "pzn-release-repo", repo);
+    const repoTag = element(doc, "span", "pzn-release-repo", this.repo || (mode === "history" ? "正在定位仓库…" : ""));
     const dateTag = element(doc, "span", "pzn-release-date");
     meta.append(versionTag, spanTag, indexTag, repoTag, dateTag);
 
@@ -79,6 +106,7 @@ export class ReleaseNotesModal extends Modal {
     const actions = element(doc, "div", "pzn-actions");
     const browserBtn = element(doc, "button", "pzn-text-button", "在浏览器打开 ↗");
     browserBtn.type = "button";
+    browserBtn.disabled = !this.repo;
     browserBtn.addEventListener("click", () => this.openInBrowser());
     const closeBtn = element(doc, "button", "mod-cta", "关闭");
     closeBtn.type = "button";
@@ -86,7 +114,7 @@ export class ReleaseNotesModal extends Modal {
     actions.append(browserBtn, closeBtn);
 
     this.contentEl.append(meta, stage, actions);
-    this.refs = { stage, versionTag, spanTag, indexTag, dateTag, body, prevBtn, nextBtn, browserBtn };
+    this.refs = { stage, versionTag, spanTag, indexTag, repoTag, dateTag, body, prevBtn, nextBtn, browserBtn };
     this.owner.editors.add(this);
     void this.load();
   }
@@ -96,11 +124,35 @@ export class ReleaseNotesModal extends Modal {
     const total = this.notes.length;
     this.index = Math.max(0, Math.min(total - 1, index));
     const note = this.notes[this.index];
-    const { repo, installedVersion, version } = this.options;
-    const { versionTag, indexTag, dateTag, body, prevBtn, nextBtn } = this.refs;
+    const mode = this.options.mode ?? "update";
+    const { installedVersion, version } = this.options;
+    const { versionTag, spanTag, indexTag, dateTag, body, prevBtn, nextBtn } = this.refs;
     const doc = body.ownerDocument;
 
-    if (note.tag) {
+    if (mode === "history") {
+      versionTag.textContent = note.tag || (installedVersion ? `v${installedVersion}` : "最新版本");
+      const isInstalled =
+        Boolean(installedVersion) &&
+        (sameTag(note.tag, installedVersion!) ||
+          (Boolean(versionNumber(installedVersion!)) && versionNumber(note.tag) === versionNumber(installedVersion!)));
+      if (isInstalled && this.index === 0) {
+        spanTag.textContent = "当前最新";
+        spanTag.hidden = false;
+        spanTag.classList.add("is-current");
+      } else if (isInstalled) {
+        spanTag.textContent = "当前已安装";
+        spanTag.hidden = false;
+        spanTag.classList.add("is-current");
+      } else if (this.index === 0) {
+        spanTag.textContent = "最新版本";
+        spanTag.hidden = false;
+        spanTag.classList.remove("is-current");
+      } else {
+        spanTag.hidden = true;
+        spanTag.textContent = "";
+        spanTag.classList.remove("is-current");
+      }
+    } else if (note.tag) {
       versionTag.textContent =
         total === 1 && installedVersion && version ? `v${installedVersion} → v${version}` : note.tag;
     }
@@ -113,7 +165,9 @@ export class ReleaseNotesModal extends Modal {
 
     const date = formatReleaseDate(note.publishedAt);
     dateTag.textContent = date ? `发布于 ${date}` : "";
-    this.url = note.url || `https://github.com/${repo}/releases/tag/${encodeURIComponent(note.tag || version)}`;
+    this.url =
+      note.url ||
+      (this.repo ? `https://github.com/${this.repo}/releases/tag/${encodeURIComponent(note.tag || version || "")}` : "");
 
     body.classList.remove("is-loading", "is-empty");
     body.replaceChildren();
@@ -131,16 +185,55 @@ export class ReleaseNotesModal extends Modal {
   }
 
   openInBrowser() {
-    const { repo, version } = this.options;
-    const fallback = version ? `https://github.com/${repo}/releases/tag/${encodeURIComponent(version)}` : `https://github.com/${repo}/releases`;
+    if (!this.url && !this.repo) return;
+    const { version } = this.options;
+    const fallback = version
+      ? `https://github.com/${this.repo}/releases/tag/${encodeURIComponent(version)}`
+      : `https://github.com/${this.repo}/releases`;
     window.open(this.url || fallback, "_blank", "noopener,noreferrer");
   }
 
   async load() {
     if (!this.refs) return;
-    const { repo, version, installedVersion } = this.options;
-    const { spanTag, body } = this.refs;
-    const notes = await this.owner.releaseNotes.resolveRange(repo, installedVersion || "", version);
+    const { id, version = "", installedVersion, authorUrl } = this.options;
+    const mode = this.options.mode ?? "update";
+    const { spanTag, repoTag, body, browserBtn } = this.refs;
+
+    if (mode === "history") {
+      if (!this.repo) {
+        this.repo = await this.owner.releaseNotes.resolveRepo(id, {
+          knownRepo: updateTargetOf(this.app, id)?.repo,
+          authorUrl,
+        });
+      }
+      if (this.closed) return;
+      if (!this.repo) {
+        body.classList.remove("is-loading");
+        body.classList.add("is-empty");
+        repoTag.textContent = "";
+        browserBtn.disabled = true;
+        body.textContent = "暂未找到该插件的 GitHub 仓库信息（可能为本地或未上架社区商店的插件）。";
+        return;
+      }
+      repoTag.textContent = this.repo;
+      browserBtn.disabled = false;
+      const notes = await this.owner.releaseNotes.resolveHistory(this.repo, installedVersion || "");
+      if (this.closed) return;
+      body.classList.remove("is-loading");
+      if (!notes.length) {
+        body.classList.add("is-empty");
+        body.textContent = "没拿到该插件的更新说明（可能是网络或 GitHub 限流），可以直接在浏览器查看。";
+        return;
+      }
+      this.notes = notes;
+      this.refs.stage.classList.toggle("has-nav", notes.length > 1);
+      if (notes.length > 1) this.modalEl.classList.add("is-multi");
+      const startIndex = findReleaseIndex(notes, installedVersion || "");
+      await this.showIndex(startIndex);
+      return;
+    }
+
+    const notes = await this.owner.releaseNotes.resolveRange(this.repo, installedVersion || "", version);
     if (this.closed) return;
     body.classList.remove("is-loading");
     if (!notes.length) {
