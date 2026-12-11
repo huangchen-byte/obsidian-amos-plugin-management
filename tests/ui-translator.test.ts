@@ -3,7 +3,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { Engine, validateTranslation, type Config, type Transport } from "../src/ui-translator/core";
+import {
+  Engine,
+  validateTranslation,
+  type Config,
+  type EngineOptions,
+  type Transport,
+} from "../src/ui-translator/core";
 import { extractLabels } from "../src/ui-translator/scanner";
 import { detectInterfaceLanguage } from "../src/ui-translator/language";
 import { numericValues, renderNumeric, templateSource } from "../src/ui-translator/numeric-template";
@@ -67,8 +73,8 @@ describe("核心翻译引擎", () => {
     vi.useRealTimers();
   });
 
-  function engine(transport: Transport) {
-    const e = new Engine(config, transport);
+  function engine(transport: Transport, options?: EngineOptions, customConfig?: Partial<Config>) {
+    const e = new Engine({ ...config, ...customConfig }, transport, defaultClock, options);
     engines.push(e);
     return e;
   }
@@ -115,6 +121,145 @@ describe("核心翻译引擎", () => {
     await vi.advanceTimersByTimeAsync(1100);
     expect(await p2).toBe("成功");
     expect(t429).toHaveBeenCalledTimes(2);
+  });
+
+  test("20 条词条调用 wake() 在 0ms 内合并为 1 次请求，96 条并发发出 4 个请求", async () => {
+    const transport20 = vi.fn(async (body: object) => {
+      const req = body as { messages: Array<{ role: string; content: string }> };
+      const items = JSON.parse(req.messages[1].content) as Array<{ id: string; text: string }>;
+      return response(Object.fromEntries(items.map((it) => [it.id, "译-" + it.text])));
+    });
+    const e20 = engine(transport20);
+    const p20 = Promise.all(
+      Array.from({ length: 20 }, (_, i) =>
+        e20.translate({ scope: "ui", text: `Label ${i}`, context: "" }, new AbortController().signal),
+      ),
+    );
+    e20.wake();
+    expect(transport20).toHaveBeenCalledTimes(1);
+    expect((await p20).length).toBe(20);
+
+    let inFlight = 0;
+    let peak = 0;
+    const resolvers: Array<() => void> = [];
+    const transport96 = vi.fn(
+      (body: object) =>
+        new Promise((resolve) => {
+          inFlight++;
+          peak = Math.max(peak, inFlight);
+          const req = body as { messages: Array<{ role: string; content: string }> };
+          const items = JSON.parse(req.messages[1].content) as Array<{ id: string; text: string }>;
+          resolvers.push(() => {
+            inFlight--;
+            resolve(response(Object.fromEntries(items.map((it) => [it.id, "译-" + it.text]))));
+          });
+        }),
+    );
+    const e96 = engine(transport96);
+    const p96 = Promise.all(
+      Array.from({ length: 96 }, (_, i) =>
+        e96.translate({ scope: "ui", text: `Item ${i}`, context: "" }, new AbortController().signal),
+      ),
+    );
+    e96.wake();
+    expect(transport96).toHaveBeenCalledTimes(4);
+    expect(peak).toBe(4);
+    resolvers.forEach((fn) => fn());
+    const out = await p96;
+    expect(out[0]).toBe("译-Item 0");
+    expect(out[95]).toBe("译-Item 95");
+  });
+
+  test("大包解析失败或超时自动二分拆包重试，单条仍失败及 HTTP 400 不拆包", async () => {
+    const calls: number[] = [];
+    const tJson = vi.fn(async (body: object) => {
+      const req = body as { messages: Array<{ role: string; content: string }> };
+      const items = JSON.parse(req.messages[1].content) as Array<{ id: string; text: string }>;
+      calls.push(items.length);
+      if (items.length >= 4) {
+        return { choices: [{ message: { content: "not-valid-json" } }] };
+      }
+      return response(Object.fromEntries(items.map((it) => [it.id, "译-" + it.text])));
+    });
+    const eJson = engine(tJson);
+    const pJson = Promise.all(
+      ["One", "Two", "Three", "Four"].map((text) =>
+        eJson.translate({ scope: "ui", text, context: "" }, new AbortController().signal),
+      ),
+    );
+    eJson.wake();
+    expect(await pJson).toEqual(["译-One", "译-Two", "译-Three", "译-Four"]);
+    expect(calls).toEqual([4, 2, 2]);
+
+    // 批次超时自动拆包重试
+    const timeoutCalls: number[] = [];
+    const tTimeout = vi.fn((body: object, signal: AbortSignal) => {
+      const req = body as { messages: Array<{ role: string; content: string }> };
+      const items = JSON.parse(req.messages[1].content) as Array<{ id: string; text: string }>;
+      timeoutCalls.push(items.length);
+      if (items.length >= 4) {
+        return new Promise((_resolve, reject) => {
+          signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+        });
+      }
+      return Promise.resolve(response(Object.fromEntries(items.map((it) => [it.id, "快-" + it.text]))));
+    });
+    const eTimeout = engine(tTimeout);
+    const pTimeout = Promise.all(
+      ["A1", "A2", "A3", "A4"].map((text) =>
+        eTimeout.translate({ scope: "ui", text, context: "" }, new AbortController().signal),
+      ),
+    );
+    eTimeout.wake();
+    await vi.advanceTimersByTimeAsync(46000);
+    expect(await pTimeout).toEqual(["快-A1", "快-A2", "快-A3", "快-A4"]);
+    expect(timeoutCalls).toEqual([4, 2, 2]);
+
+    // 单条仍返回非法 JSON 时直接 reject 不死循环
+    const tSingleFail = vi.fn(async () => ({ choices: [{ message: { content: "bad" } }] }));
+    const eSingle = engine(tSingleFail);
+    const pSingle = eSingle.translate({ scope: "ui", text: "Only one", context: "" }, new AbortController().signal);
+    eSingle.wake();
+    await expect(pSingle).rejects.toThrow();
+    expect(tSingleFail).toHaveBeenCalledTimes(1);
+
+    // HTTP 400 不拆包
+    const t400 = vi.fn().mockRejectedValue(Object.assign(new Error("HTTP 400"), { status: 400 }));
+    const e400 = engine(t400);
+    const p400 = Promise.all(
+      ["B1", "B2", "B3", "B4"].map((text) =>
+        e400.translate({ scope: "ui", text, context: "" }, new AbortController().signal).catch((err) => err.message),
+      ),
+    );
+    e400.wake();
+    expect(await p400).toEqual(["HTTP 400", "HTTP 400", "HTTP 400", "HTTP 400"]);
+    expect(t400).toHaveBeenCalledTimes(1);
+  });
+
+  test("部分词条漏译仅补翻失败项，且精简提示词省略空 context 与空 glossary", async () => {
+    const sentBodies: Array<{ system: string; userItems: Array<Record<string, unknown>> }> = [];
+    const transport = vi.fn(async (body: object) => {
+      const req = body as { messages: Array<{ role: string; content: string }> };
+      const userItems = JSON.parse(req.messages[1].content) as Array<{ id: string; text: string; context?: string }>;
+      sentBodies.push({ system: req.messages[0].content, userItems });
+      if (userItems.length === 4) {
+        return response({ 0: "甲", 1: "乙", 2: "丙" });
+      }
+      return response({ 0: "丁" });
+    });
+    const e = engine(transport, { sharedContext: "Plugin interface: demo" });
+    const p0 = e.translate({ scope: "ui", text: "Alpha", context: "" }, new AbortController().signal);
+    const p1 = e.translate({ scope: "ui", text: "Beta", context: "action" }, new AbortController().signal);
+    const p2 = e.translate({ scope: "ui", text: "Gamma", context: "" }, new AbortController().signal);
+    const p3 = e.translate({ scope: "ui", text: "Delta", context: "" }, new AbortController().signal);
+    e.wake();
+    expect(await Promise.all([p0, p1, p2, p3])).toEqual(["甲", "乙", "丙", "丁"]);
+    expect(transport).toHaveBeenCalledTimes(2);
+    expect(sentBodies[0].system).toContain("Context: Plugin interface: demo");
+    expect(sentBodies[0].system).not.toContain("Glossary:");
+    expect(sentBodies[0].userItems[0]).toEqual({ id: "0", text: "Alpha" });
+    expect(sentBodies[0].userItems[1]).toEqual({ id: "1", text: "Beta", context: "action" });
+    expect(sentBodies[1].userItems).toEqual([{ id: "0", text: "Delta" }]);
   });
 });
 

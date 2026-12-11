@@ -1,11 +1,14 @@
 import type { SecretStorage } from "obsidian";
 import {
+  abortError,
   isRecord,
   requestWithAbort,
   safeReadJson,
   type TranslationEngineConfig,
   type TranslationTransport,
 } from "../shared";
+
+export const DEEPLX_CONCURRENCY = 4;
 import { SERVICES, type ServiceId, type ServiceProfile } from "./registry";
 import { checkedSettings, resolveApiKey, serviceError, serviceUrl, validateProfile } from "./validation";
 
@@ -78,18 +81,48 @@ async function translateMachineItems(
       result[item.id] = translation.text;
     });
   } else {
-    for (const item of items) {
-      const response = await jsonRequest(
-        url,
-        bearer(apiKey),
-        { text: item.text, source_lang: langs.deeplxSource, target_lang: langs.deeplxTarget },
-        signal,
-      );
-      if (!isRecord(response) || response.code !== 200 || typeof response.data !== "string") {
-        throw new Error("DeepLX 未返回有效译文");
+    if (!items.length) return result;
+    if (signal.aborted) throw abortError();
+    const innerAbort = new AbortController();
+    const onAbort = () => innerAbort.abort();
+    signal.addEventListener("abort", onAbort, { once: true });
+    let nextIndex = 0;
+    let firstError: unknown;
+    let hasError = false;
+    const worker = async () => {
+      while (!hasError && !innerAbort.signal.aborted) {
+        const index = nextIndex++;
+        if (index >= items.length) return;
+        const item = items[index];
+        try {
+          const response = await jsonRequest(
+            url,
+            bearer(apiKey),
+            { text: item.text, source_lang: langs.deeplxSource, target_lang: langs.deeplxTarget },
+            innerAbort.signal,
+          );
+          if (!isRecord(response) || response.code !== 200 || typeof response.data !== "string") {
+            throw new Error("DeepLX 未返回有效译文");
+          }
+          result[item.id] = response.data;
+        } catch (error) {
+          if (!hasError) {
+            hasError = true;
+            firstError = error;
+            innerAbort.abort();
+          }
+          return;
+        }
       }
-      result[item.id] = response.data;
+    };
+    try {
+      const workerCount = Math.min(DEEPLX_CONCURRENCY, items.length);
+      await Promise.all(Array.from({ length: workerCount }, () => worker()));
+    } finally {
+      signal.removeEventListener("abort", onAbort);
     }
+    if (signal.aborted) throw abortError();
+    if (hasError) throw firstError;
   }
   return result;
 }

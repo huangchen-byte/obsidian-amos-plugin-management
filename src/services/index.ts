@@ -22,6 +22,7 @@ export {
   validateProfile,
 } from "./validation";
 export {
+  DEEPLX_CONCURRENCY,
   engineConfig,
   fetchServiceModels,
   listServiceModels,

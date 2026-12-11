@@ -1,6 +1,18 @@
 export { CATALOG_FILENAME, Catalog, parseCatalogRaw, type Pack } from "./catalog";
 export { CONFLICT_PLUGIN_IDS, UiTranslatorController, type TranslatorHost } from "./controller";
-export { Engine, validateTranslation, type Config, type Item, type Scope, type Transport } from "./core";
+export {
+  DEFAULT_DEBOUNCE_MS,
+  DEFAULT_MAX_BATCH_CHARS,
+  DEFAULT_MAX_BATCH_SIZE,
+  DEFAULT_MAX_CONCURRENCY,
+  Engine,
+  validateTranslation,
+  type Config,
+  type EngineOptions,
+  type Item,
+  type Scope,
+  type Transport,
+} from "./core";
 export { sha256Hex } from "./hash";
 export {
   runTranslationBatches,

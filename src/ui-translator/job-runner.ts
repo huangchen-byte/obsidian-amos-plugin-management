@@ -2,17 +2,41 @@ import type { App, PluginManifest } from "obsidian";
 import type { ServiceId } from "../services";
 import type { Clock } from "../shared";
 import type { Catalog } from "./catalog";
-import { Engine, type Config, type Transport } from "./core";
+import { Engine, type Config, type EngineOptions, type Transport } from "./core";
 import { sha256Hex } from "./hash";
 import { templateSource } from "./numeric-template";
 import { extractLabels } from "./scanner";
 import type { TranslationFiles } from "./storage";
-import { themeId, type ThemeSource } from "./theme-settings";
+import { themeId, type ThemeEntry, type ThemeSource } from "./theme-settings";
 import { confirmLargeTranslation } from "./translation-confirm";
 import { ProgressStore, type ProgressItem, type TranslationProgress } from "./translation-progress";
 import type { UiEntry } from "./ui-context";
 
-const BATCH_SIZE = 12;
+const DEEPLX_BATCH_SIZE = 12;
+
+function engineOptionsFor(serviceId: ServiceId, sharedContext: string): EngineOptions {
+  if (serviceId === "deeplx") {
+    return {
+      maxConcurrency: 1,
+      maxBatchSize: DEEPLX_BATCH_SIZE,
+      sharedContext,
+    };
+  }
+  return { sharedContext };
+}
+
+function compactThemeContext(item: ProgressItem, entry: ThemeEntry): string {
+  const base = `${item.role}; ${entry.section}/${entry.setting}`;
+  if (item.role !== "option") return base;
+  try {
+    const parsed = JSON.parse(entry.context) as { title?: unknown };
+    const title = typeof parsed.title === "string" ? parsed.title.trim() : "";
+    if (title && title !== item.text) return `${base}; ${title}`;
+  } catch {
+    // Ignore malformed theme context JSON and fall back to section/setting identifier.
+  }
+  return base;
+}
 
 export interface TranslationJobHost {
   app: App;
@@ -32,45 +56,121 @@ export interface BatchTranslateOptions {
   signal: AbortSignal;
   checkCancelled: () => void;
   buildContext: (item: ProgressItem) => string;
+  batchSize?: number;
+  concurrency?: number;
   onBatchStart?: (doneCount: number, total: number) => void;
   onBatchSaved?: (missing: ProgressItem[]) => void;
   onTranslated: (item: ProgressItem, value: string) => void;
 }
 
 /**
- * Shared 12-item parallel translation loop with incremental checkpoint persistence.
+ * Sliding-window concurrent translation pool with serialized checkpoint persistence.
  */
 export async function runTranslationBatches(opts: BatchTranslateOptions): Promise<void> {
   const { engine, store, progress, missing, signal, checkCancelled, buildContext, onBatchStart, onBatchSaved, onTranslated } = opts;
-  for (let i = 0; i < missing.length; i += BATCH_SIZE) {
-    checkCancelled();
-    const batch = missing.slice(i, i + BATCH_SIZE);
-    onBatchStart?.(i, missing.length);
-    checkCancelled();
-    const values = await Promise.allSettled(
-      batch.map((item) =>
+  if (!missing.length) return;
+  const chunkSize = Math.max(1, opts.batchSize ?? engine.maxBatchSize);
+  const concurrency = Math.max(1, opts.concurrency ?? engine.maxConcurrency);
+  const chunks: ProgressItem[][] = [];
+  for (let i = 0; i < missing.length; i += chunkSize) {
+    chunks.push(missing.slice(i, i + chunkSize));
+  }
+
+  const batchAbort = new AbortController();
+  const onAbort = () => batchAbort.abort();
+  if (signal.aborted) {
+    batchAbort.abort();
+  } else {
+    signal.addEventListener("abort", onAbort, { once: true });
+  }
+
+  let saveChain = Promise.resolve();
+  const saveCheckpoint = () => {
+    const next = saveChain.then(
+      () => store.save(progress),
+      () => store.save(progress),
+    );
+    saveChain = next.catch(() => {});
+    return next;
+  };
+
+  let nextChunkIndex = 0;
+  let hasError = false;
+  let firstError: unknown;
+  const recordError = (err: unknown) => {
+    if (!hasError) {
+      hasError = true;
+      firstError = err;
+      batchAbort.abort();
+    }
+  };
+
+  const worker = async () => {
+    while (!hasError && !batchAbort.signal.aborted) {
+      const idx = nextChunkIndex++;
+      if (idx >= chunks.length) return;
+      try {
+        checkCancelled();
+      } catch (err) {
+        recordError(err);
+        return;
+      }
+      const chunk = chunks[idx];
+      const doneCount = missing.filter((item) => item.value !== undefined).length;
+      onBatchStart?.(doneCount, missing.length);
+      try {
+        checkCancelled();
+      } catch (err) {
+        recordError(err);
+        return;
+      }
+      const promises = chunk.map((item) =>
         engine.translate(
           {
             scope: "ui",
             text: item.text,
             context: buildContext(item),
           },
-          signal,
+          batchAbort.signal,
         ),
-      ),
-    );
-    batch.forEach((item, j) => {
-      const result = values[j];
-      if (result.status === "fulfilled") {
-        item.value = result.value;
-        onTranslated(item, result.value);
+      );
+      engine.wake();
+      const values = await Promise.allSettled(promises);
+      let chunkTranslated = 0;
+      chunk.forEach((item, j) => {
+        const result = values[j];
+        if (result.status === "fulfilled") {
+          item.value = result.value;
+          onTranslated(item, result.value);
+          chunkTranslated++;
+        }
+      });
+      if (chunkTranslated > 0) {
+        try {
+          await saveCheckpoint();
+          onBatchSaved?.(missing);
+        } catch (err) {
+          recordError(err);
+          return;
+        }
       }
-    });
-    await store.save(progress);
-    onBatchSaved?.(missing);
-    const failure = values.find((result) => result.status === "rejected");
-    if (failure?.status === "rejected") throw failure.reason;
+      const failure = values.find((result) => result.status === "rejected");
+      if (failure?.status === "rejected") {
+        recordError(failure.reason);
+        return;
+      }
+    }
+  };
+
+  try {
+    const workerCount = Math.min(concurrency, chunks.length);
+    await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  } finally {
+    signal.removeEventListener("abort", onAbort);
   }
+  await saveChain;
+  if (signal.aborted) checkCancelled();
+  if (hasError) throw firstError;
 }
 
 export interface ThemeTranslationInput {
@@ -125,8 +225,16 @@ export async function translateThemeJob(input: ThemeTranslationInput): Promise<{
     };
     check();
     const progress = { sourceHash: theme.hash, configHash, items };
-    if (missing.length) await store.save(progress);
-    engine = new Engine(config, transport, host.clock);
+    if (missing.length) {
+      await store.save(progress);
+      host.report(`正在汉化主题：已完成 0/${missing.length} 条`);
+    }
+    engine = new Engine(
+      config,
+      transport,
+      host.clock,
+      engineOptionsFor(serviceId, `Theme Style Settings: ${themeName}`),
+    );
     const byKey = new Map(theme.entries.map((entry) => [entry.key, entry]));
     await runTranslationBatches({
       engine,
@@ -135,9 +243,9 @@ export async function translateThemeJob(input: ThemeTranslationInput): Promise<{
       missing,
       signal: host.signal,
       checkCancelled: check,
-      buildContext: (item) =>
-        `Theme Style Settings; UI role: ${item.role}; ${byKey.get(item.key!)!.context}; preserve identifiers and product names`,
-      onBatchStart: (done, total) => host.report(`正在汉化主题：已完成 ${done}/${total} 条`),
+      buildContext: (item) => compactThemeContext(item, byKey.get(item.key!)!),
+      onBatchSaved: (items) =>
+        host.report(`正在汉化主题：已完成 ${items.filter((item) => item.value !== undefined).length}/${items.length} 条`),
       onTranslated: (item, value) => {
         strings[item.key!] = value;
       },
@@ -256,7 +364,7 @@ export async function translatePluginJob(input: PluginTranslationInput): Promise
       items: [...resumed.filter((item) => item.value !== undefined), ...missing],
     };
     if (missing.length) await progressStore.save(progress);
-    engine = new Engine(config, transport, host.clock);
+    engine = new Engine(config, transport, host.clock, engineOptionsFor(serviceId, `Plugin interface: ${id}`));
     host.report(`正在汉化：已完成 0/${missing.length} 条，本次仅处理剩余词条`);
     await runTranslationBatches({
       engine,
@@ -267,8 +375,7 @@ export async function translatePluginJob(input: PluginTranslationInput): Promise
       checkCancelled: () => {
         if (host.signal.aborted) throw new Error("已取消翻译，已保存进度可在下次继续");
       },
-      buildContext: ({ role }) =>
-        `Plugin interface: ${id}; UI role: ${role || "unspecified"}; keep product names unchanged; preserve numeric placeholder tokens exactly`,
+      buildContext: ({ role }) => role,
       onTranslated: ({ text, role }, value) => {
         if (role) {
           contexts[role] ||= {};

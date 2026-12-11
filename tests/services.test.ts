@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from "vitest";
 import {
+  DEEPLX_CONCURRENCY,
   PROVIDERS,
   assertOriginKeySafe,
   checkedSettings,
@@ -100,6 +101,79 @@ describe("统一翻译与 AI 服务配置", () => {
         new AbortController().signal,
       ),
     ).rejects.toThrow(/DeepLX/);
+
+    // DeepLX 并发池验证：8 条词条峰值并发 > 1 且 <= DEEPLX_CONCURRENCY
+    let dxInFlight = 0;
+    let dxPeak = 0;
+    setRequestHandler(async (opts) => {
+      dxInFlight++;
+      dxPeak = Math.max(dxPeak, dxInFlight);
+      await new Promise((r) => setTimeout(r, 10));
+      dxInFlight--;
+      const body = JSON.parse((opts as { body: string }).body) as { text: string };
+      return { status: 200, json: { code: 200, data: "译-" + body.text } };
+    });
+    const batchItems = Array.from({ length: 8 }, (_, i) => ({ id: String(i), text: `Item ${i}` }));
+    const dxBatchRes = (await serviceTransport("deeplx", defaultProfile("deeplx"), "TOKEN")(
+      { messages: [{ role: "user", content: JSON.stringify(batchItems) }] },
+      new AbortController().signal,
+    )) as { choices: Array<{ message: { content: string } }> };
+    const dxParsed = JSON.parse(dxBatchRes.choices[0].message.content) as Record<string, string>;
+    expect(dxPeak).toBeGreaterThan(1);
+    expect(dxPeak).toBeLessThanOrEqual(DEEPLX_CONCURRENCY);
+    expect(dxParsed["0"]).toBe("译-Item 0");
+    expect(dxParsed["7"]).toBe("译-Item 7");
+
+    // DeepLX 并发池遇到错误立即中止同批在飞请求与待处理队列；外部取消返回 AbortError
+    const seenDxTexts: string[] = [];
+    const slowTimers: ReturnType<typeof setTimeout>[] = [];
+    setRequestHandler(
+      (opts) =>
+        new Promise((resolve) => {
+          const body = JSON.parse((opts as { body: string }).body) as { text: string };
+          seenDxTexts.push(body.text);
+          if (body.text === "Boom") {
+            setTimeout(() => resolve({ status: 200, json: { code: 500, data: "" } }), 5);
+            return;
+          }
+          slowTimers.push(setTimeout(() => resolve({ status: 200, json: { code: 200, data: body.text } }), 500));
+        }),
+    );
+    const startFail = Date.now();
+    await expect(
+      serviceTransport("deeplx", defaultProfile("deeplx"), "TOKEN")(
+        {
+          messages: [
+            {
+              role: "user",
+              content: JSON.stringify([
+                { id: "0", text: "Slow 1" },
+                { id: "1", text: "Boom" },
+                { id: "2", text: "Slow 2" },
+                { id: "3", text: "Slow 3" },
+                { id: "4", text: "Never 4" },
+                { id: "5", text: "Never 5" },
+              ]),
+            },
+          ],
+        },
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow(/DeepLX/);
+    const elapsedFail = Date.now() - startFail;
+    slowTimers.forEach((t) => clearTimeout(t));
+    expect(elapsedFail).toBeLessThan(200);
+    expect(seenDxTexts).not.toContain("Never 4");
+    expect(seenDxTexts).not.toContain("Never 5");
+
+    const extAbort = new AbortController();
+    extAbort.abort();
+    await expect(
+      serviceTransport("deeplx", defaultProfile("deeplx"), "TOKEN")(
+        { messages: [{ role: "user", content: JSON.stringify([{ id: "0", text: "First" }]) }] },
+        extAbort.signal,
+      ),
+    ).rejects.toThrow(/取消|Abort/i);
   });
 
   test("AI 模型列表去重排序；跨主机复用密钥被拦截；多服务商档案隔离且无明文密钥", async () => {

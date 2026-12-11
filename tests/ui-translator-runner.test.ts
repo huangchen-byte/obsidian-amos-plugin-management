@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { defaultProfile } from "../src/services";
+import { DEEPLX_CONCURRENCY, defaultProfile, serviceTransport } from "../src/services";
 import { UiTranslatorController } from "../src/ui-translator/controller";
 import { sha256Hex } from "../src/ui-translator/hash";
 import { themeId } from "../src/ui-translator/theme-settings";
@@ -139,6 +139,170 @@ describe("UiTranslatorController 迁移导入、冲突保护与批处理任务",
     resolvePending();
     await expect(pending).rejects.toThrow(/已取消/);
     expect(controller.busyId).toBe("");
+  });
+
+  test("translatePlugin 启用滑动窗口并发、精简上下文并在单批失败时保存断点且中止其余批次", async () => {
+    const labels = Array.from({ length: 60 }, (_, i) => `Custom setting label ${i + 1}`);
+    const { plugin, files, secrets } = createTestHost({
+      manifests: {
+        "demo-plugin": {
+          id: "demo-plugin",
+          name: "Demo Plugin",
+          description: "English",
+          version: "1.0.0",
+          dir: ".obsidian/plugins/demo-plugin",
+        },
+      },
+    });
+    files.set(
+      ".obsidian/plugins/demo-plugin/main.js",
+      labels.map((label) => `new Setting(el).setName("${label}");`).join("\n"),
+    );
+    secrets.set("k1", "sk-test");
+    plugin.data.settings = {
+      ...defaultProfile("openai"),
+      model: "gpt-4.1-mini",
+      secretId: "k1",
+    };
+
+    const controller = new UiTranslatorController(plugin);
+    await controller.initStorage();
+
+    let inFlight = 0;
+    let peak = 0;
+    const seenSystems: string[] = [];
+    const seenUsers: Array<Array<Record<string, unknown>>> = [];
+    let batchOneResolve!: () => void;
+    let batchOneBlocked = false;
+
+    setRequestHandler(async (opts) => {
+      const req = JSON.parse((opts as { body: string }).body) as {
+        messages: Array<{ role: string; content: string }>;
+      };
+      seenSystems.push(req.messages[0].content);
+      const items = JSON.parse(req.messages[1].content) as Array<{ id: string; text: string; context?: string }>;
+      seenUsers.push(items);
+      inFlight++;
+      peak = Math.max(peak, inFlight);
+      try {
+        if (!batchOneBlocked && items.some((it) => it.text === "Custom setting label 1")) {
+          batchOneBlocked = true;
+          await new Promise<void>((resolve) => {
+            batchOneResolve = resolve;
+          });
+        }
+        return {
+          status: 200,
+          json: {
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify(Object.fromEntries(items.map((it) => [it.id, "译-" + it.text]))),
+                },
+              },
+            ],
+          },
+        };
+      } finally {
+        inFlight--;
+      }
+    });
+
+    const job = controller.translatePlugin("demo-plugin");
+    while (!batchOneResolve || peak < 2) {
+      await new Promise((r) => setImmediate(r));
+    }
+    batchOneResolve();
+    const res = await job;
+    expect(res).toEqual({ total: 60, translated: 60 });
+    expect(peak).toBeGreaterThanOrEqual(2);
+    expect(peak).toBeLessThanOrEqual(4);
+    expect(seenSystems.every((s) => s.includes("Context: Plugin interface: demo-plugin"))).toBe(true);
+    expect(seenUsers.flat().every((u) => !Object.hasOwn(u, "context"))).toBe(true);
+
+    // 某批失败时中止其余在飞批次，已完成批次断点已保存，重跑仅补翻剩余
+    const labelsFail = Array.from({ length: 40 }, (_, i) => `Fail test label ${i + 1}`);
+    files.set(
+      ".obsidian/plugins/demo-plugin/main.js",
+      labelsFail.map((label) => `new Setting(el).setName("${label}");`).join("\n"),
+    );
+    let callIdx = 0;
+    setRequestHandler(async (opts) => {
+      callIdx++;
+      const req = JSON.parse((opts as { body: string }).body) as { messages: Array<{ role: string; content: string }> };
+      const items = JSON.parse(req.messages[1].content) as Array<{ id: string; text: string }>;
+      if (callIdx === 2) {
+        return { status: 400, json: {} };
+      }
+      return {
+        status: 200,
+        json: {
+          choices: [{ message: { content: JSON.stringify(Object.fromEntries(items.map((it) => [it.id, "译-" + it.text]))) } }],
+        },
+      };
+    });
+    await expect(controller.translatePlugin("demo-plugin")).rejects.toThrow(/HTTP 400/);
+
+    const resumedCounts: number[] = [];
+    setRequestHandler(async (opts) => {
+      const req = JSON.parse((opts as { body: string }).body) as { messages: Array<{ role: string; content: string }> };
+      const items = JSON.parse(req.messages[1].content) as Array<{ id: string; text: string }>;
+      resumedCounts.push(items.length);
+      return {
+        status: 200,
+        json: {
+          choices: [{ message: { content: JSON.stringify(Object.fromEntries(items.map((it) => [it.id, "译-" + it.text]))) } }],
+        },
+      };
+    });
+    const resumed = await controller.translatePlugin("demo-plugin");
+    expect(resumed.translated).toBe(16);
+    expect(resumedCounts).toEqual([16]);
+    controller.dispose();
+  });
+
+  test("translatePlugin 使用 deeplx 时按 12 条串行分批，避免放大总并发", async () => {
+    const labels = Array.from({ length: 20 }, (_, i) => `DeepLX label ${i + 1}`);
+    const { plugin, files, secrets } = createTestHost({
+      manifests: {
+        "deeplx-plugin": {
+          id: "deeplx-plugin",
+          name: "DeepLX Plugin",
+          description: "English",
+          version: "1.0.0",
+          dir: ".obsidian/plugins/deeplx-plugin",
+        },
+      },
+    });
+    files.set(
+      ".obsidian/plugins/deeplx-plugin/main.js",
+      labels.map((label) => `new Setting(el).setName("${label}");`).join("\n"),
+    );
+    secrets.set("dx", "token");
+    plugin.data.settings = {
+      ...defaultProfile("deeplx"),
+      secretId: "dx",
+    };
+
+    const controller = new UiTranslatorController(plugin);
+    await controller.initStorage();
+
+    let inFlight = 0;
+    let peak = 0;
+    setRequestHandler(async (opts) => {
+      inFlight++;
+      peak = Math.max(peak, inFlight);
+      await new Promise((r) => setTimeout(r, 5));
+      inFlight--;
+      const body = JSON.parse((opts as { body: string }).body) as { text: string };
+      return { status: 200, json: { code: 200, data: "译-" + body.text } };
+    });
+
+    const res = await controller.translatePlugin("deeplx-plugin");
+    expect(res).toEqual({ total: 20, translated: 20 });
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThanOrEqual(DEEPLX_CONCURRENCY);
+    controller.dispose();
   });
 
   test("translateTheme 校验 Style Settings 依赖、执行主题汉化并在切换主题时中止", async () => {
