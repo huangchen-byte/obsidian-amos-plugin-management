@@ -1,0 +1,755 @@
+/* 弹窗公共表单与说明样式（供 NoteEditor / ReleaseNotesModal / GroupManager 使用） */
+.pzn-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-4-2);
+  margin-block: var(--size-4-4);
+}
+
+.pzn-field input,
+.pzn-field textarea {
+  width: 100%;
+}
+
+.pzn-field textarea {
+  min-height: 110px;
+  resize: vertical;
+}
+
+.pzn-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--size-4-2);
+  margin-top: var(--size-4-5);
+}
+
+.pzn-status {
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+/* 解除 Obsidian 默认外层 setting-item 的边框与缩进，托管给 .pzn-settings */
+.setting-group:has(> .setting-items > .pzn-settings-shell),
+.setting-items:has(> .pzn-settings-shell),
+.pzn-settings-shell {
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.pzn-settings-shell > .setting-item-info,
+.pzn-settings-shell > .setting-item-control {
+  display: none;
+}
+
+/* 设置页主容器：自适应宽屏（最高 960px），启用容器查询 */
+.pzn-settings {
+  width: 100%;
+  max-width: 960px;
+  container-type: inline-size;
+  font-size: var(--font-ui-small);
+  line-height: 1.55;
+}
+
+.pzn-settings [hidden] {
+  display: none !important;
+}
+
+.pzn-muted {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+/* 固定顶栏与常驻快捷入口 */
+.pzn-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  margin-bottom: 14px;
+}
+
+.pzn-header .pzn-title {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.pzn-header .pzn-title .setting-item-name {
+  font-size: 21px;
+  font-weight: 600;
+  letter-spacing: -0.35px;
+}
+
+.pzn-settings .pzn-text-button,
+.pzn-settings .pzn-mode-tab {
+  height: auto;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  cursor: pointer;
+}
+
+.pzn-settings .pzn-text-button {
+  padding: 0;
+  font-size: var(--font-ui-smaller);
+}
+
+.pzn-settings .pzn-text-button:hover {
+  color: var(--text-normal);
+  background: transparent;
+}
+
+/* 固定位置的 5 项页签导航栏 */
+.pzn-mode-tabs {
+  position: relative;
+  display: flex;
+  gap: 4px;
+  width: fit-content;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  padding: 4px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 9px;
+  background: var(--background-secondary);
+}
+
+.pzn-mode-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.pzn-settings .pzn-mode-tab {
+  flex-shrink: 0;
+  padding: 7px 16px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+
+.pzn-settings .pzn-mode-tab:hover {
+  color: var(--text-normal);
+  background: var(--background-modifier-hover);
+}
+
+.pzn-settings .pzn-mode-tab[aria-selected="true"] {
+  color: var(--text-normal);
+  background: var(--background-primary);
+  box-shadow: 0 1px 3px #0000000a;
+  font-weight: 600;
+}
+
+/* 统一页签内容流与首行定位说明 */
+.pzn-mode-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-top: 16px;
+}
+
+.pzn-panel-lead {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  line-height: 1.6;
+}
+
+/* 顶置总开关状态条 */
+.pzn-status-card {
+  padding: 0 18px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 10px;
+  background: var(--background-secondary);
+}
+
+.pzn-status-card .setting-item {
+  border: 0;
+}
+
+/* 统一分组卡片 */
+.pzn-card {
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 10px;
+  background: var(--background-primary);
+  overflow: hidden;
+}
+
+.pzn-card-head {
+  padding: 13px 18px 12px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+}
+
+.pzn-card-collapsible > summary.pzn-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.pzn-card-collapsible > summary.pzn-card-head::-webkit-details-marker {
+  display: none;
+}
+
+.pzn-card-collapsible:not([open]) > summary.pzn-card-head {
+  border-bottom: 0;
+}
+
+.pzn-card-collapsible:not([open]) > .pzn-card-body {
+  display: none;
+}
+
+.pzn-card-collapsible > summary.pzn-card-head:hover {
+  background: var(--background-modifier-hover);
+}
+
+.pzn-card-collapsible > summary.pzn-card-head:focus-visible {
+  outline: none;
+  box-shadow: inset 3px 0 var(--interactive-accent);
+}
+
+.pzn-card-head-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.pzn-card-collapsible > summary.pzn-card-head::after {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-right: 4px;
+  border-right: 1.5px solid var(--text-muted);
+  border-bottom: 1.5px solid var(--text-muted);
+  transform: rotate(-45deg);
+  transition: transform 150ms ease;
+}
+
+.pzn-card-collapsible[open] > summary.pzn-card-head::after {
+  transform: rotate(45deg);
+}
+
+.pzn-card-title {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.4;
+  font-weight: 600;
+  color: var(--text-normal);
+}
+
+.pzn-card-desc {
+  margin: 3px 0 0;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.pzn-card-body {
+  padding: 4px 18px 14px;
+}
+
+.pzn-card-body > .setting-item:first-child {
+  border-top: 0;
+}
+
+.pzn-card[data-disabled="true"] .pzn-card-body {
+  opacity: 0.58;
+}
+
+.pzn-card-note {
+  margin: 10px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--background-modifier-border);
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  line-height: 1.6;
+}
+
+/* 卡片内次级子区域（例如神经语音音色） */
+.pzn-sub-group {
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--background-modifier-border);
+}
+
+.pzn-sub-group-title {
+  margin: 0 0 2px;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  font-weight: 600;
+}
+
+/* 统一设置页内的 Obsidian 原生 Setting 行与控件列宽 */
+.pzn-settings .setting-item:not(.pzn-title) {
+  gap: 16px;
+  padding: 12px 0;
+  align-items: center;
+}
+
+.pzn-settings .setting-item:not(.pzn-title) .setting-item-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-inline: 0;
+}
+
+.pzn-settings .setting-item:not(.pzn-title) .setting-item-name {
+  overflow-wrap: anywhere;
+}
+
+.pzn-settings .setting-item:not(.pzn-title) .setting-item-description {
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.pzn-settings .setting-item:not(.pzn-title) .setting-item-control {
+  flex: 0 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+
+.pzn-settings .setting-item-control > :is(input[type="text"], input[type="password"], input[type="number"], select.dropdown) {
+  width: min(260px, 100%);
+  max-width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  box-sizing: border-box;
+  font-size: var(--font-ui-small);
+}
+
+.pzn-settings .setting-item-control > select.dropdown {
+  padding: 5px 28px 5px 10px;
+  text-align: left;
+  text-align-last: left;
+}
+
+/* 组合控件行（如下拉框 + 获取模型 / 试听按钮），避免下拉框被挤窄 */
+.pzn-settings .setting-item.pzn-control-combo .setting-item-control {
+  flex: 0 1 340px;
+  min-width: 240px;
+}
+
+.pzn-settings .setting-item.pzn-control-combo .setting-item-control > :is(input[type="text"], select.dropdown) {
+  flex: 1 1 180px;
+  width: auto;
+  min-width: 140px;
+}
+
+.pzn-settings .setting-item.pzn-control-combo .setting-item-control > button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+/* 左栏宽度滑块控件 */
+.pzn-settings .setting-item[data-disabled="true"] .setting-item-info {
+  opacity: 0.6;
+}
+
+.pzn-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: min(260px, 100%);
+}
+
+/* 主题把 range 的 appearance 设成 none，原生轨道就不画了：这里自己画
+   （轨道 4px + accent 色已填充段 + 14px 圆点手柄，填充比例由 --pzn-slider-fill 驱动） */
+.pzn-settings input.pzn-slider {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 18px;
+  min-height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  -webkit-appearance: none;
+  appearance: none;
+  cursor: pointer;
+}
+
+.pzn-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(
+    to right,
+    var(--text-accent) var(--pzn-slider-fill, 0%),
+    var(--background-modifier-border) var(--pzn-slider-fill, 0%)
+  );
+}
+
+.pzn-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  /* 不要写 margin-top：appearance:none 时 Chromium 已把拇指垂直居中在自定义轨道上，
+     再加负 margin 会把圆点顶到轨道上方（曾经踩过：-5px 就偏上半个圆） */
+  width: 14px;
+  height: 14px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--text-accent);
+  box-shadow: 0 0 0 2px var(--background-primary);
+}
+
+.pzn-slider::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--background-modifier-border);
+}
+
+.pzn-slider::-moz-range-progress {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--text-accent);
+}
+
+.pzn-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--text-accent);
+}
+
+.pzn-settings input.pzn-slider:disabled {
+  cursor: default;
+}
+
+.pzn-settings .setting-item[data-disabled="true"] .pzn-slider {
+  opacity: 0.5;
+}
+
+.pzn-slider-value {
+  flex: 0 0 auto;
+  min-width: 46px;
+  text-align: end;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  font-variant-numeric: tabular-nums;
+}
+
+.pzn-settings .setting-item[data-disabled="true"] .pzn-slider-value {
+  opacity: 0.55;
+}
+
+/* 免费翻译额度条与进度提示（归属免费补全卡片内） */
+.pzn-quota {
+  margin-top: 10px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: var(--background-secondary);
+}
+
+.pzn-quota-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--font-ui-smaller);
+}
+
+.pzn-quota-header > :last-child {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.pzn-quota-meter {
+  display: block;
+  appearance: none;
+  width: 100%;
+  height: 4px;
+  margin: 10px 0 8px;
+  border: 0;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.pzn-quota-meter::-webkit-progress-bar {
+  background: var(--background-modifier-border);
+}
+
+.pzn-quota-meter::-webkit-progress-value {
+  background: var(--interactive-accent);
+}
+
+.pzn-quota small {
+  display: block;
+  font-size: 11px;
+}
+
+.pzn-task {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 14px;
+  margin-top: 10px;
+  border-radius: 8px;
+  background: var(--background-secondary);
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+/* 插件译注清单：筛选条、响应式多列网格与紧凑卡片 */
+.pzn-notes-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 0 6px;
+}
+
+.pzn-filter-pills {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  background: var(--background-secondary);
+}
+
+.pzn-settings .pzn-filter-pill {
+  height: auto;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 6px;
+  box-shadow: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.pzn-settings .pzn-filter-pill:hover {
+  color: var(--text-normal);
+  background: var(--background-modifier-hover);
+}
+
+.pzn-settings .pzn-filter-pill[aria-pressed="true"] {
+  color: var(--text-normal);
+  background: var(--background-primary);
+  box-shadow: 0 1px 2px #00000010;
+  font-weight: 600;
+}
+
+.pzn-settings .pzn-notes-search {
+  flex: 1 1 200px;
+  max-width: 280px;
+  min-width: 160px;
+  min-height: 30px;
+  font-size: var(--font-ui-smaller);
+}
+
+.pzn-notes-summary {
+  margin: 4px 0 10px;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.pzn-notes-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  padding-bottom: 4px;
+}
+
+.pzn-notes-grid > .ba-empty {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.pzn-note-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  background: var(--background-secondary);
+}
+
+.pzn-note-tile[data-status="missing"],
+.pzn-note-tile[data-status="untranslated"] {
+  border-color: color-mix(in srgb, var(--color-orange) 42%, var(--background-modifier-border));
+  background: color-mix(in srgb, var(--color-orange) 5%, var(--background-secondary));
+}
+
+.pzn-note-tile-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pzn-note-tile-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--font-ui-small);
+  font-weight: 600;
+  color: var(--text-normal);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pzn-note-badge {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--background-modifier-hover);
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.pzn-note-badge.is-missing {
+  color: var(--color-orange);
+  background: color-mix(in srgb, var(--color-orange) 14%, transparent);
+}
+
+.pzn-note-badge.is-custom,
+.pzn-note-badge.is-ai,
+.pzn-note-badge.is-enabled {
+  color: var(--text-accent);
+  background: color-mix(in srgb, var(--interactive-accent) 14%, transparent);
+}
+
+.pzn-note-tile-body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.pzn-note-tile-alias {
+  font-size: var(--font-ui-smaller);
+  font-weight: 500;
+  color: var(--text-normal);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pzn-note-tile-desc {
+  margin: 0;
+  font-size: var(--font-ui-smaller);
+  line-height: 1.45;
+  color: var(--text-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.pzn-note-tile-hint {
+  font-size: 11px;
+  color: var(--color-orange);
+}
+
+.pzn-note-tile-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+  padding-top: 6px;
+  border-top: 1px solid var(--background-modifier-border);
+}
+
+.pzn-settings .pzn-note-tile-actions button {
+  height: auto;
+  padding: 3px 8px;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.pzn-settings button:focus-visible,
+.pzn-settings input:focus-visible,
+.pzn-settings select:focus-visible,
+.pzn-settings summary:focus-visible {
+  outline: 1px solid var(--text-muted);
+  outline-offset: 2px;
+}
+
+@container (max-width: 739px) {
+  .pzn-notes-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 560px) {
+  .pzn-settings .pzn-notes-search {
+    max-width: none;
+    width: 100%;
+  }
+
+  .pzn-settings .setting-item:not(.pzn-title) {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .pzn-settings .setting-item:not(.pzn-title) .setting-item-info {
+    flex: 1 1 100%;
+  }
+
+  .pzn-settings .setting-item:not(.pzn-title) .setting-item-control,
+  .pzn-settings .setting-item.pzn-control-combo .setting-item-control {
+    flex: 1 1 100%;
+    width: 100%;
+    min-width: 0;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    margin-left: 0;
+  }
+
+  .pzn-settings .setting-item-control > :is(input[type="text"], input[type="password"], input[type="number"], select.dropdown),
+  .pzn-slider-row {
+    width: 100%;
+  }
+}
+
+@container (max-width: 479px) {
+  .pzn-notes-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 450px) {
+  .pzn-settings .pzn-mode-tab {
+    padding: 7px 10px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pzn-card-collapsible > summary.pzn-card-head::after {
+    transition: none;
+  }
+}

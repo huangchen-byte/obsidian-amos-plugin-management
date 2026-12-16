@@ -1,0 +1,49 @@
+.pzn-alias {
+  color: var(--text-accent);
+  font-weight: var(--font-semibold);
+  overflow-wrap: anywhere;
+}
+
+.pzn-note {
+  margin-top: var(--size-4-1);
+  cursor: default;
+  font-size: var(--font-ui-small);
+}
+
+.pzn-description {
+  color: var(--text-normal);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.pzn-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.pzn-original {
+  margin-top: var(--size-4-1);
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+.pzn-original summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.pzn-note .pzn-empty {
+  color: var(--text-muted);
+}
+
+.pzn-modal {
+  width: min(520px, 90vw);
+}
