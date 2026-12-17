@@ -15,6 +15,7 @@ import {
 } from "../services";
 import {
   isRecord,
+  mergeNullRecord,
   requestWithAbort,
   safeReadJson,
   type CacheEntry,
@@ -257,16 +258,18 @@ export class NotesGenerator {
       });
       const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(part)}&langpair=en%7Czh-CN`;
       const response = await this.http({ url }, run);
-      let body: { responseStatus?: unknown; quotaFinished?: unknown; responseData?: { translatedText?: unknown } };
+      let rawBody: unknown;
       try {
-        body = response.json;
+        rawBody = response.json;
       } catch {
         throw new Error("翻译服务返回格式无效");
       }
+      const body = isRecord(rawBody) ? rawBody : null;
       if (Number(body?.responseStatus) !== 200 || body?.quotaFinished) {
         throw new Error("翻译服务额度不足或暂时不可用，请稍后重试");
       }
-      const translated = translatedText(body.responseData?.translatedText);
+      const responseData = isRecord(body?.responseData) ? body.responseData : null;
+      const translated = translatedText(responseData?.translatedText);
       if (!translated || /MYMEMORY WARNING|USED ALL AVAILABLE|INVALID LANGUAGE PAIR/i.test(translated)) {
         throw new Error("翻译服务未返回有效译文");
       }
@@ -374,7 +377,7 @@ export class NotesGenerator {
     };
     await this.host.commit((data) => {
       this.assertRun(run);
-      const cache = Object.assign(Object.create(null), data.cache, { [manifest.id]: cached });
+      const cache = mergeNullRecord(data.cache, { [manifest.id]: cached });
       return { ...data, cache };
     });
     return cached;

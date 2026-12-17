@@ -1,11 +1,7 @@
 // @vitest-environment jsdom
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { DEEPLX_CONCURRENCY, defaultProfile, serviceTransport } from "../src/services";
 import { UiTranslatorController } from "../src/ui-translator/controller";
-import { sha256Hex } from "../src/ui-translator/hash";
 import { themeId } from "../src/ui-translator/theme-settings";
 import { createTestHost } from "./fixtures";
 import { setRequestHandler } from "./obsidian-runtime";
@@ -16,37 +12,7 @@ beforeEach(() => {
   });
 });
 
-describe("UiTranslatorController 迁移导入、冲突保护与批处理任务", () => {
-  test("首次加载若本目录无词典，只读导入库外 ObsidianBilingualAssistant 已有桌面词典", async () => {
-    const tempBase = fs.mkdtempSync(path.join(os.tmpdir(), "pzn-legacy-import-"));
-    try {
-      const legacyDir = path.join(tempBase, "ObsidianBilingualAssistant", sha256Hex("/test-vault").slice(0, 20));
-      fs.mkdirSync(legacyDir, { recursive: true });
-      const legacyFile = path.join(legacyDir, "translations.json");
-      const sampleCatalog = [
-        {
-          pluginId: "demo-plugin",
-          version: "1.0.0",
-          sourceHash: "abc",
-          language: "简体中文",
-          enabled: true,
-          updatedAt: "2026-01-01T00:00:00.000Z",
-          strings: { Settings: "设置" },
-        },
-      ];
-      fs.writeFileSync(legacyFile, JSON.stringify(sampleCatalog), "utf8");
-
-      const { plugin, files } = createTestHost();
-      await plugin.uiTranslator.initStorage(tempBase);
-      expect(plugin.uiTranslator.importedCount).toBe(1);
-      expect(plugin.uiTranslator.getPack("demo-plugin")?.strings.Settings).toBe("设置");
-      expect(files.has(".obsidian/plugins/amos-extension-manager/ui-translations.json")).toBe(true);
-      expect(JSON.parse(fs.readFileSync(legacyFile, "utf8"))).toEqual(sampleCatalog);
-    } finally {
-      fs.rmSync(tempBase, { recursive: true, force: true });
-    }
-  });
-
+describe("UiTranslatorController 冲突保护与批处理任务", () => {
   test("translatePlugin 完成词条扫描、断点续译、取消保护与代码篡改检测", async () => {
     const { plugin, files, secrets } = createTestHost({
       manifests: {

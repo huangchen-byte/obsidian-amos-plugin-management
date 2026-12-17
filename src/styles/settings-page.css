@@ -33,8 +33,8 @@
 }
 
 /* 解除 Obsidian 默认外层 setting-item 的边框与缩进，托管给 .pzn-settings */
-.setting-group:has(> .setting-items > .pzn-settings-shell),
-.setting-items:has(> .pzn-settings-shell),
+.setting-group.pzn-settings-group,
+.setting-items.pzn-settings-items,
 .pzn-settings-shell {
   display: block;
   padding: 0;
@@ -58,8 +58,8 @@
   line-height: 1.55;
 }
 
-.pzn-settings [hidden] {
-  display: none !important;
+.pzn-settings.pzn-settings [hidden] {
+  display: none;
 }
 
 .pzn-muted {

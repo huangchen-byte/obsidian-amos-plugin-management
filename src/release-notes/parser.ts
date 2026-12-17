@@ -1,4 +1,4 @@
-import { getAppPlugins, isRecord } from "../shared";
+import { createNullRecord, element, getAppPlugins, isRecord } from "../shared";
 
 export type ReleaseNotesMode = "update" | "history";
 
@@ -72,7 +72,7 @@ const GITHUB_RESERVED_OWNERS = new Set([
 ]);
 
 export function pendingUpdates(app: unknown): Record<string, string> {
-  const map: Record<string, string> = Object.create(null);
+  const map = createNullRecord<string>();
   const raw = getAppPlugins(app)?.updates;
   if (!isRecord(raw)) return map;
   for (const [id, info] of Object.entries(raw)) {
@@ -128,7 +128,7 @@ export function githubRepoFromUrl(value: unknown): string {
 }
 
 export function parseCommunityPluginRepos(payload: unknown): Record<string, string> {
-  const map: Record<string, string> = Object.create(null);
+  const map = createNullRecord<string>();
   if (!Array.isArray(payload)) return map;
   for (const item of payload) {
     if (!isRecord(item) || typeof item.id !== "string") continue;
@@ -259,7 +259,7 @@ export function releaseSummary(
 
 export function sanitizeReleaseHtml(doc: Document, html: string): HTMLDivElement {
   const parsed = new DOMParser().parseFromString(String(html || ""), "text/html");
-  const output = doc.createElement("div");
+  const output = element(doc, "div");
   const copy = (source: Node, target: Element) => {
     for (const node of source.childNodes) {
       if (node.nodeType === 3) {
@@ -273,7 +273,7 @@ export function sanitizeReleaseHtml(doc: Document, html: string): HTMLDivElement
         copy(el, target);
         continue;
       }
-      const built = doc.createElement(el.tagName.toLowerCase());
+      const built = element(doc, el.tagName.toLowerCase() as keyof HTMLElementTagNameMap);
       for (const attr of el.attributes) {
         const name = attr.name.toLowerCase();
         const value = attr.value;

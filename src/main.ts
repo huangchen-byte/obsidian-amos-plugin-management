@@ -32,6 +32,7 @@ import {
   getAppSetting,
   getSettingDocument,
   isRecord,
+  mergeNullRecord,
   type InstalledManifestInfo,
   type ManagementConfig,
   type NoteEntry,
@@ -171,7 +172,7 @@ export default class PluginChineseNotes extends Plugin implements TranslatorHost
 
     let hasSavedFingertip = false;
     try {
-      const rawData = await this.loadData();
+      const rawData: unknown = await this.loadData();
       hasSavedFingertip = isRecord(rawData) && isRecord(rawData.fingertip);
       this.data = parseData(rawData);
     } catch (error) {
@@ -364,10 +365,10 @@ export default class PluginChineseNotes extends Plugin implements TranslatorHost
   saveNote(id: string, note: NoteEntry | null): Promise<void> {
     if (note === null && this.notes.activeRun?.currentId === id) this.cancelTask();
     return this.commit((data) => {
-      const entries = Object.assign(Object.create(null), data.entries);
+      const entries = mergeNullRecord(data.entries);
       if (note === null) delete entries[id];
       else entries[id] = { alias: validText(note.alias, "alias"), description: validText(note.description, "description") };
-      const cache = Object.assign(Object.create(null), data.cache);
+      const cache = mergeNullRecord(data.cache);
       if (note === null) delete cache[id];
       return { ...data, entries, cache };
     });
@@ -464,7 +465,7 @@ export default class PluginChineseNotes extends Plugin implements TranslatorHost
       ...data,
       settings: checked,
       connection: null,
-      profiles: Object.assign(Object.create(null), data.profiles, { [id]: { ...checked } }),
+      profiles: mergeNullRecord<ServiceProfile>(data.profiles, { [id]: { ...checked } }),
     }));
   }
 

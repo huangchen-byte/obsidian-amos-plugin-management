@@ -1,4 +1,4 @@
-import { PluginSettingTab, Setting, type App, type SettingDefinitionItem } from "obsidian";
+import { PluginSettingTab, type App, type SettingDefinitionItem } from "obsidian";
 import { analyzePluginNote } from "../notes";
 import {
   defaultProfile,
@@ -29,7 +29,6 @@ import { renderWindowPanel } from "./window-panel";
 
 interface SettingsRefs extends NotesPanelRefs {
   root: HTMLElement;
-  heading: Setting;
   tabs: HTMLElement;
   leads: Record<SettingsMode, HTMLElement>;
   panels: Record<SettingsMode, HTMLElement>;
@@ -88,6 +87,10 @@ export class ChineseNotesSettings extends PluginSettingTab {
         name: "",
         render: (setting) => {
           setting.settingEl.classList.add("pzn-settings-shell");
+          const settingGroup = setting.settingEl.closest?.(".setting-group");
+          const settingItems = setting.settingEl.closest?.(".setting-items");
+          settingGroup?.classList.add("pzn-settings-group");
+          settingItems?.classList.add("pzn-settings-items");
           const root = element(setting.settingEl.ownerDocument, "div", "pzn-settings");
           setting.settingEl.append(root);
           this.renderPage(root);
@@ -96,15 +99,13 @@ export class ChineseNotesSettings extends PluginSettingTab {
               this.disconnectTabsObserver();
               this.refs = null;
             }
+            settingGroup?.classList.remove("pzn-settings-group");
+            settingItems?.classList.remove("pzn-settings-items");
             root.remove();
           };
         },
       },
     ];
-  }
-
-  display(): void {
-    this.renderPage(this.containerEl);
   }
 
   hide(): void {
@@ -177,11 +178,6 @@ export class ChineseNotesSettings extends PluginSettingTab {
     root.dataset.baIgnore = "";
     root.classList.add("pzn-settings");
 
-    const header = element(doc, "header", "pzn-header");
-    const heading = new Setting(header).setName("Amos Extension Manager").setHeading();
-    heading.settingEl.classList.add("pzn-title");
-    root.append(header);
-
     const tabs = element(doc, "div", "pzn-mode-tabs");
     tabs.setAttribute("role", "tablist");
     const panels = {} as Record<SettingsMode, HTMLElement>;
@@ -231,58 +227,67 @@ export class ChineseNotesSettings extends PluginSettingTab {
 
     const ctx = this.panelContext();
     const serviceControls = renderServicePanel(panels.service, ctx, this);
-    const settingsTab = this;
-    const uiControls = renderUiPanel(panels.ui, ctx, {
-      get uiQuery() {
-        return settingsTab.uiQuery;
+    const uiState = {
+      uiQuery: this.uiQuery,
+      uiFilter: this.uiFilter,
+      isServiceBusy: () => this.serviceBusy,
+    };
+    Object.defineProperties(uiState, {
+      uiQuery: {
+        get: () => this.uiQuery,
+        set: (v: string) => {
+          this.uiQuery = v;
+        },
+        enumerable: true,
       },
-      set uiQuery(v: string) {
-        settingsTab.uiQuery = v;
+      uiFilter: {
+        get: () => this.uiFilter,
+        set: (v: UiFilterMode) => {
+          this.uiFilter = v;
+        },
+        enumerable: true,
       },
-      get uiFilter() {
-        return settingsTab.uiFilter;
-      },
-      set uiFilter(v: UiFilterMode) {
-        settingsTab.uiFilter = v;
-      },
-      isServiceBusy: () => settingsTab.serviceBusy,
     });
-    const notesRefs = renderNotesPanel(
-      panels.notes,
-      ctx,
-      {
-        get query() {
-          return settingsTab.notesQuery;
+    const uiControls = renderUiPanel(panels.ui, ctx, uiState);
+    const notesState = {
+      query: this.notesQuery,
+      filter: this.notesFilter,
+      message: this.notesMessage,
+    };
+    Object.defineProperties(notesState, {
+      query: {
+        get: () => this.notesQuery,
+        set: (v: string) => {
+          this.notesQuery = v;
         },
-        set query(v: string) {
-          settingsTab.notesQuery = v;
-        },
-        get filter() {
-          return settingsTab.notesFilter;
-        },
-        set filter(v: NotesFilterMode) {
-          settingsTab.notesFilter = v;
-        },
-        get message() {
-          return settingsTab.notesMessage;
-        },
-        set message(v: string) {
-          settingsTab.notesMessage = v;
-        },
+        enumerable: true,
       },
-      {
-        onRunBatch: (mode) => void this.runBatch(mode),
-        onRunOne: (id, name, mode) => void this.runOneNote(id, name, mode),
-        onFilterOrQueryChange: () => this.refreshUI(),
+      filter: {
+        get: () => this.notesFilter,
+        set: (v: NotesFilterMode) => {
+          this.notesFilter = v;
+        },
+        enumerable: true,
       },
-    );
+      message: {
+        get: () => this.notesMessage,
+        set: (v: string) => {
+          this.notesMessage = v;
+        },
+        enumerable: true,
+      },
+    });
+    const notesRefs = renderNotesPanel(panels.notes, ctx, notesState, {
+      onRunBatch: (mode) => void this.runBatch(mode),
+      onRunOne: (id, name, mode) => void this.runOneNote(id, name, mode),
+      onFilterOrQueryChange: () => this.refreshUI(),
+    });
     const fingertipControls = renderFingertipPanel(panels.fingertip, ctx);
     renderWindowPanel(panels.window, ctx);
     renderAquariumPanel(panels.aquarium, ctx);
 
     this.refs = {
       root,
-      heading,
       tabs,
       leads,
       panels,
@@ -298,8 +303,7 @@ export class ChineseNotesSettings extends PluginSettingTab {
     this.refreshUI();
     this.centerActiveTab(false);
     const ResizeObs =
-      (doc.defaultView as (Window & typeof globalThis) | null)?.ResizeObserver ??
-      (typeof ResizeObserver === "function" ? ResizeObserver : null);
+      doc.defaultView?.ResizeObserver ?? (typeof ResizeObserver === "function" ? ResizeObserver : null);
     if (ResizeObs) {
       this.tabsResizeObserver = new ResizeObs(() => this.centerActiveTab(false));
       this.tabsResizeObserver.observe(tabs);

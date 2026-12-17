@@ -17,8 +17,7 @@
 
 /* Obsidian 1.15 的 .setting-group 带 max-width:700px + margin:auto，会把整块列表居中限宽；
    这里只针对承载插件列表的那个 group 解除限制，让卡片从内容区左侧铺开 */
-.setting-group:has(> .pzn-plugin-list),
-.setting-group:has(.pzn-plugin-list) {
+.setting-group.pzn-plugin-list-group {
   max-width: none;
   margin-inline: 0;
 }
@@ -129,8 +128,8 @@
   line-height: 1.45;
 }
 
-.pzn-plugin-list .setting-item-name > .pzn-native-version-hidden {
-  display: none !important;
+.pzn-plugin-list .setting-item-name > .pzn-native-version-hidden.pzn-native-version-hidden {
+  display: none;
 }
 
 .pzn-card-version {

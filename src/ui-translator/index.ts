@@ -29,8 +29,6 @@ export { numericValues, renderNumeric, templateSource } from "./numeric-template
 export { extractLabels, isLabelText, isUiCandidate } from "./scanner";
 export { chatLabels, chatText, settingsLabels, settingsText } from "./settings-adapters";
 export {
-  legacyDesktopDirectory,
-  readLegacyDesktopTranslations,
   vaultTranslationFiles,
   type TranslationFiles,
 } from "./storage";

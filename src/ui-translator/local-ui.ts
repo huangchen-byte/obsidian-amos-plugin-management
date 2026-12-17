@@ -1,4 +1,4 @@
-import { defaultClock, type Clock } from "../shared";
+import { defaultClock, element, type Clock } from "../shared";
 import { isLabelText } from "./scanner";
 import { uiRole, type UiEntry } from "./ui-context";
 import { referencedLabels } from "./semantic-labels";
@@ -256,7 +256,7 @@ export class LocalUi {
       const old = this.widths.get(select);
       const source = old && current === old.applied ? old.source : current;
       const style = select.ownerDocument.defaultView!.getComputedStyle(select);
-      const canvasCreator = select.ownerDocument.createElement("canvas");
+      const canvasCreator = element(select.ownerDocument, "canvas");
       const context = canvasCreator.getContext("2d");
       if (!context) return;
       context.font = style.font || `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;

@@ -4,6 +4,7 @@ import { managementData } from "../management";
 import { validText } from "../notes";
 import { DEFAULT_SETTINGS, PROVIDERS, checkedSettings, type ServiceId, type ServiceProfile } from "../services";
 import {
+  createNullRecord,
   isRecord,
   type CacheEntry,
   type ManagementConfig,
@@ -29,13 +30,13 @@ export interface PluginData {
 }
 
 export function parseData(raw: unknown): PluginData {
-  const entries: Record<string, NoteEntry> = Object.create(null);
+  const entries = createNullRecord<NoteEntry>();
   const empty: PluginData = {
     schemaVersion: 2,
     entries,
-    cache: Object.create(null),
+    cache: createNullRecord<CacheEntry>(),
     settings: { ...DEFAULT_SETTINGS, provider: "deepseek" },
-    profiles: Object.create(null),
+    profiles: createNullRecord<ServiceProfile>(),
     connection: null,
     usage: { date: "", chars: 0 },
     management: managementData(null),

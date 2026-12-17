@@ -56,11 +56,11 @@ function parseMicrosoftBody(json: unknown): string {
   if (!Array.isArray(json) || json.length === 0) {
     throw new SentenceEngineError("BAD_RESPONSE", "微软翻译返回了无法识别的结果", { serviceName: "微软翻译" });
   }
-  const first = json[0];
+  const first: unknown = json[0];
   if (!isRecord(first) || !Array.isArray(first.translations) || first.translations.length === 0) {
     throw new SentenceEngineError("BAD_RESPONSE", "微软翻译返回了无法识别的结果", { serviceName: "微软翻译" });
   }
-  const trans = first.translations[0];
+  const trans: unknown = first.translations[0];
   if (!isRecord(trans) || typeof trans.text !== "string" || !trans.text.trim()) {
     throw new SentenceEngineError("BAD_RESPONSE", "微软翻译返回了空译文", { serviceName: "微软翻译" });
   }

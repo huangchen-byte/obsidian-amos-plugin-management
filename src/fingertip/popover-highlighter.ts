@@ -1,3 +1,4 @@
+import { element, svgElement } from "../shared";
 import type { TtsProgressEvent } from "./tts-chunker";
 import type { FingertipAccent } from "./types";
 
@@ -19,63 +20,70 @@ const TTS_TOKEN_RE =
   /([A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*|[\u3400-\u9fff\uf900-\ufaff]|\s+|[^\sA-Za-z0-9\u3400-\u9fff\uf900-\ufaff])/g;
 
 function createSpeakerIcon(doc: Document, size: number): SVGElement {
-  const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("class", "tts-icon-speaker");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("width", String(size));
-  svg.setAttribute("height", String(size));
-  svg.setAttribute("fill", "currentColor");
-  const path = doc.createElementNS("http://www.w3.org/2000/svg", "path");
-  path.setAttribute("d", SPEAKER_ICON_PATH);
+  const svg = svgElement(
+    doc,
+    "svg",
+    { viewBox: "0 0 24 24", width: String(size), height: String(size), fill: "currentColor" },
+    "tts-icon-speaker",
+  );
+  const path = svgElement(doc, "path", { d: SPEAKER_ICON_PATH });
   svg.appendChild(path);
   return svg;
 }
 
 function createSpinnerIcon(doc: Document, size: number): SVGElement {
-  const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("class", "tts-icon-spinner");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("width", String(size));
-  svg.setAttribute("height", String(size));
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "2.4");
-  svg.setAttribute("stroke-linecap", "round");
+  const svg = svgElement(
+    doc,
+    "svg",
+    {
+      viewBox: "0 0 24 24",
+      width: String(size),
+      height: String(size),
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": "2.4",
+      "stroke-linecap": "round",
+    },
+    "tts-icon-spinner",
+  );
 
-  const track = doc.createElementNS("http://www.w3.org/2000/svg", "circle");
-  track.setAttribute("cx", "12");
-  track.setAttribute("cy", "12");
-  track.setAttribute("r", "8.5");
-  track.setAttribute("stroke-opacity", "0.22");
+  const track = svgElement(doc, "circle", {
+    cx: "12",
+    cy: "12",
+    r: "8.5",
+    "stroke-opacity": "0.22",
+  });
 
-  const arc = doc.createElementNS("http://www.w3.org/2000/svg", "path");
-  arc.setAttribute("d", "M12 3.5a8.5 8.5 0 0 1 8.5 8.5");
+  const arc = svgElement(doc, "path", { d: "M12 3.5a8.5 8.5 0 0 1 8.5 8.5" });
 
   svg.append(track, arc);
   return svg;
 }
 
 export function createCopyIcon(doc: Document): SVGElement {
-  const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("width", "13");
-  svg.setAttribute("height", "13");
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "2");
-  svg.setAttribute("stroke-linecap", "round");
-  svg.setAttribute("stroke-linejoin", "round");
+  const svg = svgElement(doc, "svg", {
+    viewBox: "0 0 24 24",
+    width: "13",
+    height: "13",
+    fill: "none",
+    stroke: "currentColor",
+    "stroke-width": "2",
+    "stroke-linecap": "round",
+    "stroke-linejoin": "round",
+  });
 
-  const rect = doc.createElementNS("http://www.w3.org/2000/svg", "rect");
-  rect.setAttribute("x", "9");
-  rect.setAttribute("y", "9");
-  rect.setAttribute("width", "13");
-  rect.setAttribute("height", "13");
-  rect.setAttribute("rx", "2");
-  rect.setAttribute("ry", "2");
+  const rect = svgElement(doc, "rect", {
+    x: "9",
+    y: "9",
+    width: "13",
+    height: "13",
+    rx: "2",
+    ry: "2",
+  });
 
-  const path = doc.createElementNS("http://www.w3.org/2000/svg", "path");
-  path.setAttribute("d", "M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1");
+  const path = svgElement(doc, "path", {
+    d: "M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1",
+  });
 
   svg.append(rect, path);
   return svg;
@@ -96,9 +104,7 @@ export function appendHighlightTokens(
       target.appendChild(doc.createTextNode(part));
       continue;
     }
-    const span = doc.createElement("span");
-    span.className = "tts-token";
-    span.textContent = part;
+    const span = element(doc, "span", "tts-token", part);
     target.appendChild(span);
     tokens.push({
       el: span,
@@ -186,9 +192,8 @@ export function createTtsButton(
   title: string,
   onClick: (setLoading: (loading: boolean) => void) => void,
 ): HTMLButtonElement {
-  const btn = doc.createElement("button");
+  const btn = element(doc, "button", className);
   btn.type = "button";
-  btn.className = className;
   btn.title = title;
   btn.setAttribute("aria-label", title);
   btn.setAttribute("aria-busy", "false");
@@ -220,16 +225,16 @@ export function appendPhoneticItem(
   phoneticSource: "plus" | "webpage" | undefined,
   onSpeak: (setLoading: (loading: boolean) => void) => void,
 ): void {
-  const container = doc.createElement(tagName);
-  container.className = className;
+  const container = element(doc, tagName, className);
 
-  const accentSpan = doc.createElement("span");
-  accentSpan.className = "phonetic-accent";
-  accentSpan.textContent = accent === "us" ? "美" : "英";
+  const accentSpan = element(doc, "span", "phonetic-accent", accent === "us" ? "美" : "英");
 
-  const textSpan = doc.createElement("span");
-  textSpan.className = phoneticSource === "webpage" ? "phonetic-text plain" : "phonetic-text";
-  textSpan.textContent = text;
+  const textSpan = element(
+    doc,
+    "span",
+    phoneticSource === "webpage" ? "phonetic-text plain" : "phonetic-text",
+    text,
+  );
 
   const ttsBtn = createTtsButton(
     doc,

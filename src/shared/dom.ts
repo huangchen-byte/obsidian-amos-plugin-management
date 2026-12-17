@@ -1,13 +1,38 @@
+interface ObsidianWindow extends Window {
+  createEl?: typeof createEl;
+  createSvg?: typeof createSvg;
+}
+
 export function element<K extends keyof HTMLElementTagNameMap>(
   doc: Document,
   tag: K,
   className = "",
   text = "",
 ): HTMLElementTagNameMap[K] {
-  const node = doc.createElement(tag);
-  if (className) node.className = className;
-  if (text) node.textContent = text;
-  return node;
+  const win = doc.defaultView as ObsidianWindow | null;
+  const info: DomElementInfo = {};
+  if (className) info.cls = className;
+  if (text) info.text = text;
+  if (win && typeof win.createEl === "function") {
+    return win.createEl(tag, info);
+  }
+  return createEl(tag, info);
+}
+
+export function svgElement<K extends keyof SVGElementTagNameMap>(
+  doc: Document,
+  tag: K,
+  attr?: Record<string, string>,
+  cls?: string,
+): SVGElementTagNameMap[K] {
+  const win = doc.defaultView as ObsidianWindow | null;
+  const info: SvgElementInfo = {};
+  if (cls) info.cls = cls;
+  if (attr) info.attr = attr;
+  if (win && typeof win.createSvg === "function") {
+    return win.createSvg(tag, info);
+  }
+  return createSvg(tag, info);
 }
 
 export function createButton(

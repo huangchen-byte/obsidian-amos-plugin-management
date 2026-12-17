@@ -1,5 +1,4 @@
 import {
-  FileSystemAdapter,
   Notice,
   normalizePath,
   type App,
@@ -27,7 +26,7 @@ import { translatePluginJob, translateThemeJob } from "./job-runner";
 import { detectInterfaceLanguage, type LanguageResult } from "./language";
 import { LocalUi, collectUiLabels } from "./local-ui";
 import { chatLabels, chatText, settingsLabels, settingsText } from "./settings-adapters";
-import { readLegacyDesktopTranslations, vaultTranslationFiles, type TranslationFiles } from "./storage";
+import { vaultTranslationFiles, type TranslationFiles } from "./storage";
 import { ThemeUi, extractTheme, styleSettingsId, themeId, type ThemeSource } from "./theme-settings";
 import { viewOwner, type UiEntry } from "./ui-context";
 
@@ -204,7 +203,7 @@ export class UiTranslatorController {
     return { visible, chinese, unknown };
   }
 
-  async initStorage(legacyBaseDir?: string): Promise<void> {
+  async initStorage(): Promise<void> {
     const { adapter, configDir } = this.app.vault;
     const pluginDir = normalizePath(
       this.hostPlugin.manifest.dir || `${configDir}/plugins/${this.hostPlugin.manifest.id}`,
@@ -213,14 +212,8 @@ export class UiTranslatorController {
     this.catalog = new Catalog(this.files);
     this.themeUi = new ThemeUi(this.catalog, this.clock);
     try {
-      const existed = await this.catalog.load();
+      await this.catalog.load();
       this.catalogReady = true;
-      if (!existed && adapter instanceof FileSystemAdapter) {
-        const legacyRaw = await readLegacyDesktopTranslations(adapter.getBasePath(), legacyBaseDir);
-        if (legacyRaw) {
-          this.importedCount = await this.catalog.importRaw(legacyRaw);
-        }
-      }
     } catch {
       new Notice("界面汉化词典读取失败，已保留原文件并暂停写入");
     }

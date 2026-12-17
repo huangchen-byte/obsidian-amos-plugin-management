@@ -181,7 +181,7 @@ export class WindowChromeController {
   }
 
   rememberedWindowSize(): { width: number; height: number } {
-    const stored = this.host.app.loadLocalStorage(SETTINGS_MEMORY_KEY);
+    const stored: unknown = this.host.app.loadLocalStorage(SETTINGS_MEMORY_KEY);
     const width = isRecord(stored)
       ? clampNumber(stored.width, 400, 7680, this.config.defaultWidth)
       : this.config.defaultWidth;

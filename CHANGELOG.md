@@ -1,3 +1,12 @@
+# 1.0.1
+
+修复 Obsidian 官方插件审核自动检查中发现的全部阻断项与规范警告：
+
+- **设置页与样式规范**：移除设置页重复插件名顶栏与已弃用的 `display()`；背景鲨鱼主题取色改用 `setCssStyles`；移除 CSS 中全部 `!important`、`:has()` 与 `clip-path`。
+- **DOM 与多窗口安全**：全仓改用 Obsidian `createEl` / `createSvg` 辅助函数，移除 `globalThis`、补齐 `window.setInterval` / `clearInterval` 与强类型无原型字典工具。
+- **文件系统访问清理**：移除旧版库外桌面词典 `node:fs` 只读迁移逻辑，完全仅通过 Obsidian `DataAdapter` 访问库内文件。
+- **文档与发布溯源**：根目录 `README.md` 切换为英文主文档（中文移至 `README-zh.md`），并在 GitHub Actions 发布工作流中启用 Artifact Attestations 构建溯源签名。
+
 # 1.0.0
 
 Amos Extension Manager（`amos-extension-manager`）首个正式版本发布，面向 Obsidian 桌面端（最低版本 `1.14.5`）提供一站式第三方插件管理与工作区增强能力。

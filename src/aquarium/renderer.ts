@@ -3,6 +3,7 @@
  * 改编自 iemgnod/dsh-shark-bg 与 stackedlol/ascii-sharks（MIT）。
  */
 
+import { element } from "../shared";
 import { clamp, hash3, inTriangle, smoothstep } from "./math";
 import { SHARK_KINDS, SHARK_SHAPES, type SharkShape } from "./shapes";
 import { SHARK_NODES, type AquariumSimulation, type Shark } from "./simulation";
@@ -91,7 +92,7 @@ export class AsciiRenderer {
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
     this.ctx = canvas.getContext("2d", { alpha: false }) ?? canvas.getContext("2d");
-    this.bg = canvas.ownerDocument.createElement("canvas");
+    this.bg = element(canvas.ownerDocument, "canvas");
 
     for (let c = 0; c < DOT_RGB.length; c++) {
       const rgb = DOT_RGB[c];

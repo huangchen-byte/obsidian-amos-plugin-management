@@ -1,4 +1,4 @@
-import { isRecord, type WindowConfig } from "../shared";
+import { element, isRecord, type WindowConfig } from "../shared";
 
 export const WINDOW_DEFAULTS = Object.freeze({
   defaultWidth: 1200,
@@ -57,10 +57,8 @@ export function clearChromeClasses(body: HTMLElement | null | undefined): void {
 }
 
 function findNavWidthStyles(doc: Document): Element[] {
-  if (typeof doc.querySelectorAll === "function") {
-    const found = [...doc.querySelectorAll(`#${WINDOW_VARS_STYLE_ID}`)];
-    if (found.length) return found;
-  }
+  const found = doc.head ? [...doc.head.children].filter((el) => el.id === WINDOW_VARS_STYLE_ID) : [];
+  if (found.length) return found;
   if (typeof doc.getElementById === "function") {
     const single = doc.getElementById(WINDOW_VARS_STYLE_ID);
     if (single) return [single];
@@ -82,8 +80,7 @@ export function applyNavWidthVar(doc: Document | null | undefined, px: number | 
     if (first.textContent !== css) first.textContent = css;
     return;
   }
-  if (typeof doc.createElement !== "function") return;
-  const style = doc.createElement("style");
+  const style = element(doc, "style");
   style.id = WINDOW_VARS_STYLE_ID;
   style.textContent = css;
   doc.head?.append(style);

@@ -13,7 +13,7 @@ beforeEach(() => {
 });
 
 describe("设置页外壳、命令与声明式清理", () => {
-  test("固定顶栏与 6 个页签顺序正确，键盘导航与声明式清理正常", () => {
+  test("6 个页签顺序正确，不渲染重复插件名顶栏，键盘导航与声明式清理正常", () => {
     const { app, plugin } = createTestHost();
     const tab = new ChineseNotesSettings(app as never, plugin);
     const root = document.createElement("div");
@@ -22,12 +22,7 @@ describe("设置页外壳、命令与声明式清理", () => {
       tab.renderPage(root);
       expect(tab.mode).toBe("service");
       expect(root.dataset.baIgnore).toBe("");
-      expect(root.querySelector(".pzn-header .pzn-title .setting-item-name")?.textContent).toBe(
-        "Amos Extension Manager",
-      );
-      expect(root.querySelector(".pzn-header-actions")).toBeNull();
-      expect(root.querySelector(".pzn-header")?.textContent).not.toContain("查看插件列表");
-      expect(root.querySelector(".pzn-header")?.textContent).not.toContain("帮助与额度说明");
+      expect(root.querySelector(".pzn-header")).toBeNull();
 
       const tabButtons = [...root.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
       expect(tabButtons.map((b) => b.textContent)).toEqual([
@@ -45,9 +40,6 @@ describe("设置页外壳、命令与声明式清理", () => {
 
       tabButtons[0].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
       expect(tab.mode).toBe("aquarium");
-      expect(root.querySelector(".pzn-header .pzn-title .setting-item-name")?.textContent).toBe(
-        "Amos Extension Manager",
-      );
       tabButtons[5].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
       expect(tab.mode).toBe("service");
       tabButtons[0].dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
@@ -69,12 +61,14 @@ describe("设置页外壳、命令与声明式清理", () => {
         classList: { add() {} },
         append() {},
         ownerDocument: {
-          createElement() {
-            return {
-              remove() {
-                removed++;
-              },
-            };
+          defaultView: {
+            createEl() {
+              return {
+                remove() {
+                  removed++;
+                },
+              };
+            },
           },
         },
       },

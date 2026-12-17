@@ -26,7 +26,6 @@
   padding: 0;
   margin: -1px;
   overflow: hidden;
-  clip-path: inset(50%);
   white-space: nowrap;
   border: 0;
 }
@@ -196,8 +195,8 @@
 }
 
 /* 解除 Obsidian 默认外层 setting-item 的边框与缩进，托管给 .pzn-settings */
-.setting-group:has(> .setting-items > .pzn-settings-shell),
-.setting-items:has(> .pzn-settings-shell),
+.setting-group.pzn-settings-group,
+.setting-items.pzn-settings-items,
 .pzn-settings-shell {
   display: block;
   padding: 0;
@@ -221,8 +220,8 @@
   line-height: 1.55;
 }
 
-.pzn-settings [hidden] {
-  display: none !important;
+.pzn-settings.pzn-settings [hidden] {
+  display: none;
 }
 
 .pzn-muted {
@@ -981,7 +980,7 @@
   font-size: var(--font-ui-smaller);
 }
 
-.pzn-side-hidden { display: none !important; }
+.pzn-side-hidden.pzn-side-hidden { display: none; }
 
 .pzn-sort-label,
 .pzn-filter-label,
@@ -1077,13 +1076,14 @@
   margin-bottom: 12px;
 }
 
-.pzn-native-search,
-.pzn-plugin-list > .pzn-row-hidden,
-.pzn-row-number[hidden],
-.pzn-side-alias[hidden],
-.pzn-alias[hidden],
-.pzn-list-status[hidden] {
-  display: none !important;
+.pzn-native-search.pzn-native-search,
+.pzn-plugin-list > .setting-item.pzn-row-hidden,
+.pzn-plugin-list > .pzn-row-hidden.pzn-row-hidden,
+.pzn-row-number.pzn-row-number[hidden],
+.pzn-side-alias.pzn-side-alias[hidden],
+.pzn-alias.pzn-alias[hidden],
+.pzn-list-status.pzn-list-status[hidden] {
+  display: none;
 }
 
 .pzn-plugin-list > .pzn-numbered-row {
@@ -1206,8 +1206,7 @@
 
 /* Obsidian 1.15 的 .setting-group 带 max-width:700px + margin:auto，会把整块列表居中限宽；
    这里只针对承载插件列表的那个 group 解除限制，让卡片从内容区左侧铺开 */
-.setting-group:has(> .pzn-plugin-list),
-.setting-group:has(.pzn-plugin-list) {
+.setting-group.pzn-plugin-list-group {
   max-width: none;
   margin-inline: 0;
 }
@@ -1318,8 +1317,8 @@
   line-height: 1.45;
 }
 
-.pzn-plugin-list .setting-item-name > .pzn-native-version-hidden {
-  display: none !important;
+.pzn-plugin-list .setting-item-name > .pzn-native-version-hidden.pzn-native-version-hidden {
+  display: none;
 }
 
 .pzn-card-version {
@@ -2067,11 +2066,11 @@
   position: relative;
 }
 
-.amos-aquarium-host > .view-header,
-.amos-aquarium-host > .view-content {
+.amos-aquarium-host.amos-aquarium-host > .view-header,
+.amos-aquarium-host.amos-aquarium-host > .view-content {
   position: relative;
   z-index: 1;
-  background: transparent !important;
+  background: transparent;
 }
 
 .amos-aquarium-canvas {

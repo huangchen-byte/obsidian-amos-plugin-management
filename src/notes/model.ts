@@ -85,8 +85,8 @@ export function displayAlias(alias: string, originalName: string): string {
   const original = String(originalName || "").trim();
   if (original && text.toLowerCase().startsWith(original.toLowerCase())) {
     const rest = text.slice(original.length);
-    if (!rest || /^[\s:：·—–\-（(]/u.test(rest)) {
-      text = rest.replace(/^[\s:：·—–\-]+/u, "");
+    if (!rest || /^[\s:：·—–（(-]/u.test(rest)) {
+      text = rest.replace(/^[\s:：·—–-]+/u, "");
     }
   }
   return HAN.test(text) ? text : "";

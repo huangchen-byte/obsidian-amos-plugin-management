@@ -1,7 +1,13 @@
 import type { PluginData } from "../data";
 import { displayAlias, getNote } from "../notes";
 import { updateVersionOf } from "../release-notes";
-import { element, setSelectOptions, type InstalledManifestInfo, type ManagementConfig } from "../shared";
+import {
+  createNullRecord,
+  element,
+  setSelectOptions,
+  type InstalledManifestInfo,
+  type ManagementConfig,
+} from "../shared";
 import type { PluginCardManager } from "./card-view";
 import { STATUS_OPTIONS, optionsSelect, sortSelect } from "./controls";
 import { ROW_SELECTOR, groupScopeStat, rowEnabled, sortPlugins } from "./model";
@@ -133,9 +139,10 @@ export function refreshListParent(
   if (!parent.contains(list.toolbar)) parent.prepend(list.toolbar);
   list.nativeSearch?.classList.add("pzn-native-search");
   parent.classList.add("pzn-ordered", "pzn-plugin-list");
+  parent.closest(".setting-group")?.classList.add("pzn-plugin-list-group");
   list.sort.select.value = m.listSort;
 
-  const updates = ctx.updateIndex || Object.create(null);
+  const updates = ctx.updateIndex ?? createNullRecord<string>();
   const rows = [...parent.children].filter((e): e is HTMLElement => e.matches(ROW_SELECTOR));
   const updateVersions = new Map<HTMLElement, string>();
   let enabledCount = 0;
@@ -199,8 +206,9 @@ export function refreshListParent(
     const description = cards.mounts.get(item.row)?.description?.textContent || "";
     return `${item.name} ${alias} ${description}`.toLowerCase().includes(query);
   };
+  const currentList = list;
   const sortable = rows.map((row, index) => {
-    if (!list!.items.has(row)) list!.items.set(row, { order: row.style.order });
+    if (!currentList.items.has(row)) currentList.items.set(row, { order: row.style.order });
     const id = row.dataset.pluginId || "";
     const mount = cards.mounts.get(row);
     const meta = catalog.get(id);
@@ -242,6 +250,7 @@ export function refreshListParent(
 
 export function cleanListParent(parent: HTMLElement, list: ListState, cards: PluginCardManager): void {
   parent.classList.remove("pzn-ordered", "pzn-plugin-list");
+  parent.closest(".setting-group")?.classList.remove("pzn-plugin-list-group");
   list.toolbar.remove();
   list.nativeSearch?.classList.remove("pzn-native-search");
   for (const [row, saved] of list.items) {

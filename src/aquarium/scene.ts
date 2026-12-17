@@ -1,3 +1,4 @@
+import { element } from "../shared";
 import type { AquariumConfig } from "./config";
 import { clamp } from "./math";
 import { AsciiRenderer } from "./renderer";
@@ -65,7 +66,7 @@ export class AquariumScene {
   readonly simulation: AquariumSimulation;
   readonly renderer: AsciiRenderer;
   private readonly doc: Document;
-  private readonly win: Window & typeof globalThis;
+  private readonly win: NonNullable<Document["defaultView"]>;
   private probe: HTMLElement | null = null;
   private resizeObserver: ResizeObserver | null = null;
   private raf = 0;
@@ -107,10 +108,9 @@ export class AquariumScene {
     rng?: () => number,
   ) {
     this.doc = host.ownerDocument;
-    this.win = (this.doc.defaultView ?? window) as Window & typeof globalThis;
+    this.win = this.doc.defaultView ?? window;
     this.simulation = new AquariumSimulation(rng);
-    this.canvas = this.doc.createElement("canvas");
-    this.canvas.className = AQUARIUM_CANVAS_CLASS;
+    this.canvas = element(this.doc, "canvas", AQUARIUM_CANVAS_CLASS);
     this.canvas.setAttribute("aria-hidden", "true");
     this.renderer = new AsciiRenderer(this.canvas);
   }
@@ -118,8 +118,7 @@ export class AquariumScene {
   start(): void {
     this.host.classList.add(AQUARIUM_HOST_CLASS);
     this.host.prepend(this.canvas);
-    this.probe = this.doc.createElement("span");
-    this.probe.className = "amos-aquarium-probe";
+    this.probe = element(this.doc, "span", "amos-aquarium-probe");
     this.probe.setAttribute("aria-hidden", "true");
     this.host.append(this.probe);
 
@@ -190,9 +189,7 @@ export class AquariumScene {
 
     const read = (property: string, name: "backgroundColor" | "fontFamily", fallback: string): string => {
       const probe = this.probe!;
-      probe.style.backgroundColor = "";
-      probe.style.fontFamily = "";
-      probe.style[name] = `var(${property})`;
+      probe.setCssStyles({ backgroundColor: "", fontFamily: "", [name]: `var(${property})` });
       const computed = this.win.getComputedStyle(probe)[name];
       return computed || fallback;
     };

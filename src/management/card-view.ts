@@ -2,7 +2,14 @@ import { setIcon, type App } from "obsidian";
 import type { PluginData } from "../data";
 import { displayAlias, displayDescription, getNote, isChineseDescription } from "../notes";
 import { updateTargetOf, updateVersionOf, type ReleaseNotesMode } from "../release-notes";
-import { element, formatDate, type InstalledManifestInfo, type ManagementConfig } from "../shared";
+import {
+  createNullRecord,
+  element,
+  formatDate,
+  mergeNullRecord,
+  type InstalledManifestInfo,
+  type ManagementConfig,
+} from "../shared";
 import { ROW_SELECTOR, rowEnabled } from "./model";
 
 export interface MountItem {
@@ -162,7 +169,7 @@ export class PluginCardManager {
       void this.host.managementAction(() =>
         this.host.saveManagement((m) => ({
           ...m,
-          assignments: Object.assign(Object.create(null), m.assignments, { [id]: groupSelect.value }),
+          assignments: mergeNullRecord(m.assignments, { [id]: groupSelect.value }),
         })),
       );
     control?.prepend(gear);
@@ -247,7 +254,7 @@ export class PluginCardManager {
     mount.version.tabIndex = hasVersion ? 0 : -1;
     mount.version.setAttribute("aria-label", hasVersion ? `查看 ${mount.originalName} ${versionText} 的更新说明` : "");
     mount.version.title = hasVersion ? `查看 ${versionText} 的更新说明与版本历史` : "";
-    const updateVersion = updateVersionOf(mount.row, updateIndex || Object.create(null));
+    const updateVersion = updateVersionOf(mount.row, updateIndex ?? createNullRecord<string>());
     const updateText = updateVersion && updateVersion !== "?" ? `↑ v${updateVersion}` : "待更新";
     mount.updateChip.textContent = updateVersion ? updateText : "";
     mount.updateChip.hidden = !updateVersion;

@@ -1,5 +1,5 @@
 import { requestUrl, type App, type PluginManifest } from "obsidian";
-import { isRecord, safeReadJson } from "../shared";
+import { createNullRecord, isRecord, safeReadJson } from "../shared";
 import {
   COMMUNITY_PLUGINS_URL,
   RELEASE_API,
@@ -19,8 +19,8 @@ import {
 } from "./parser";
 
 export class ReleaseNotesStore {
-  entries: Record<string, ReleaseNoteItem> = Object.create(null);
-  repos: Record<string, string> = Object.create(null);
+  entries: Record<string, ReleaseNoteItem> = createNullRecord<ReleaseNoteItem>();
+  repos: Record<string, string> = createNullRecord<string>();
   repoIndexFetchedAt = 0;
   loaded = false;
   pending: Promise<void> | null = null;

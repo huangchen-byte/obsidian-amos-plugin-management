@@ -90,9 +90,11 @@ export function refreshSideParent(
     saved.haystack = `${name} ${alias} ${id}`.toLowerCase();
     sortable.push({ item, name, ctime: meta?.ctime, mtime: meta?.mtime, index });
   }
+  const currentSide = side;
   sortPlugins(sortable, ctx.sidebarSort).forEach(({ item }, index) => {
     item.style.order = String(index);
-    side!.items.get(item)!.number.textContent = String(index + 1).padStart(2, "0");
+    const savedItem = currentSide.items.get(item);
+    if (savedItem) savedItem.number.textContent = String(index + 1).padStart(2, "0");
   });
   const sideQuery = side.input.value.trim().toLowerCase();
   for (const [item, saved] of side.items) {

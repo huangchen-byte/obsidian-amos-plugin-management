@@ -1,6 +1,6 @@
 export { defaultClock, yieldToUi, type Clock } from "./clock";
-export { createButton, element, formatDate, setSelectOptions } from "./dom";
-export { isRecord } from "./guards";
+export { createButton, element, formatDate, setSelectOptions, svgElement } from "./dom";
+export { createNullRecord, isRecord, mergeNullRecord } from "./guards";
 export { abortError, requestWithAbort, safeReadJson, type RequestWithAbortOptions } from "./http";
 export {
   getAppPlugins,

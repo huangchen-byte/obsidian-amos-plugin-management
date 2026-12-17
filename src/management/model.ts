@@ -1,4 +1,4 @@
-import { isRecord, type GroupItem, type ManagementConfig } from "../shared";
+import { createNullRecord, isRecord, type GroupItem, type ManagementConfig } from "../shared";
 import { SORT_MODES } from "./controls";
 
 export const ROW_SELECTOR = ".mod-settings .setting-item[data-plugin-id]";
@@ -22,7 +22,7 @@ export function managementData(raw: unknown): ManagementConfig {
     }
     groups.push({ id: g.id, name: g.name.trim() });
   }
-  const assignments: Record<string, string> = Object.create(null);
+  const assignments = createNullRecord<string>();
   if (isRecord(value.assignments)) {
     for (const [id, group] of Object.entries(value.assignments)) {
       if (/^[a-zA-Z0-9_-]+$/.test(id) && typeof group === "string" && groups.some((g) => g.id === group)) {
@@ -40,7 +40,7 @@ export function managementData(raw: unknown): ManagementConfig {
     value.groupFilter === "all" ||
     value.groupFilter === "" ||
     (typeof value.groupFilter === "string" && groups.some((g) => g.id === value.groupFilter))
-      ? (value.groupFilter as string)
+      ? value.groupFilter
       : "all";
   return {
     sidebarSort:

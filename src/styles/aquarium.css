@@ -3,11 +3,11 @@
   position: relative;
 }
 
-.amos-aquarium-host > .view-header,
-.amos-aquarium-host > .view-content {
+.amos-aquarium-host.amos-aquarium-host > .view-header,
+.amos-aquarium-host.amos-aquarium-host > .view-content {
   position: relative;
   z-index: 1;
-  background: transparent !important;
+  background: transparent;
 }
 
 .amos-aquarium-canvas {

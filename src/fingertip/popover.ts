@@ -1,3 +1,4 @@
+import { element } from "../shared";
 import {
   appendHighlightTokens,
   appendPhoneticItem,
@@ -84,8 +85,7 @@ export class FingertipPopover {
     const win = doc.defaultView ?? window;
     const isSentence = options.mode === "sentence";
     const isLoading = Boolean(options.loading);
-    const popover = doc.createElement("div");
-    popover.className = "fingertip-translation-popover";
+    const popover = element(doc, "div", "fingertip-translation-popover");
     popover.dataset.baIgnore = "";
     if (isSentence) {
       popover.classList.add("fingertip-mode-sentence");
@@ -119,11 +119,13 @@ export class FingertipPopover {
     };
 
     let originalHighlighter: TtsHighlighter | null = null;
-    const headerDiv = doc.createElement("div");
-    headerDiv.className = "popover-header";
+    const headerDiv = element(doc, "div", "popover-header");
     if (options.originalText) {
-      const originalDiv = doc.createElement("div");
-      originalDiv.className = isSentence ? "popover-original popover-original-clamped" : "popover-original";
+      const originalDiv = element(
+        doc,
+        "div",
+        isSentence ? "popover-original popover-original-clamped" : "popover-original",
+      );
       if (isSentence) {
         const tokens: HighlightToken[] = [];
         appendHighlightTokens(doc, originalDiv, options.originalText, 0, tokens);
@@ -151,11 +153,9 @@ export class FingertipPopover {
     popover.appendChild(headerDiv);
 
     if (!isLoading && !isSentence && phoneticEntries.length > 0 && options.originalText) {
-      const phoneticDiv = doc.createElement("div");
-      phoneticDiv.className = "popover-phonetic";
+      const phoneticDiv = element(doc, "div", "popover-phonetic");
       if (options.phoneticMode === "both") {
-        const lineDiv = doc.createElement("div");
-        lineDiv.className = "phonetic-line";
+        const lineDiv = element(doc, "div", "phonetic-line");
         for (const entry of phoneticEntries) {
           appendPhoneticItem(
             doc,
@@ -186,12 +186,9 @@ export class FingertipPopover {
     }
 
     if (!isLoading && !isSentence && options.showCategory && options.categories && options.categories.length > 0) {
-      const categoryDiv = doc.createElement("div");
-      categoryDiv.className = "popover-categories";
+      const categoryDiv = element(doc, "div", "popover-categories");
       for (const cat of options.categories) {
-        const tag = doc.createElement("span");
-        tag.className = "category-tag";
-        tag.textContent = cat;
+        const tag = element(doc, "span", "category-tag", cat);
         tag.dataset["level"] = cat;
         categoryDiv.appendChild(tag);
       }
@@ -199,25 +196,18 @@ export class FingertipPopover {
     }
 
     let translationHighlighter: TtsHighlighter | null = null;
-    const contentDiv = doc.createElement("div");
-    contentDiv.className = "popover-content";
+    const contentDiv = element(doc, "div", "popover-content");
     if (isLoading) {
-      const loadingDiv = doc.createElement("div");
-      loadingDiv.className = "popover-loading";
-      const dot = doc.createElement("span");
-      dot.className = "popover-loading-dot";
-      const label = doc.createElement("span");
-      label.textContent = options.text || "翻译中…";
+      const loadingDiv = element(doc, "div", "popover-loading");
+      const dot = element(doc, "span", "popover-loading-dot");
+      const label = element(doc, "span", "", options.text || "翻译中…");
       loadingDiv.append(dot, label);
       contentDiv.appendChild(loadingDiv);
     } else if (options.meanings && options.meanings.length > 0) {
       for (const m of options.meanings) {
-        const transDiv = doc.createElement("div");
-        transDiv.className = "popover-translation";
+        const transDiv = element(doc, "div", "popover-translation");
         if (m.pos) {
-          const posSpan = doc.createElement("span");
-          posSpan.className = "pos";
-          posSpan.textContent = `${m.pos} `;
+          const posSpan = element(doc, "span", "pos", `${m.pos} `);
           transDiv.appendChild(posSpan);
           transDiv.appendChild(doc.createTextNode(m.def));
         } else {
@@ -238,8 +228,7 @@ export class FingertipPopover {
         while (lEnd > lStart && /\s/.test(rawLine[lEnd - 1])) lEnd--;
         if (lStart >= lEnd) continue;
         const trimmed = rawLine.slice(lStart, lEnd);
-        const transDiv = doc.createElement("div");
-        transDiv.className = "popover-translation";
+        const transDiv = element(doc, "div", "popover-translation");
         if (highlightTranslation) {
           appendHighlightTokens(doc, transDiv, trimmed, lineMatch.index + lStart, transTokens);
         } else {
@@ -253,28 +242,26 @@ export class FingertipPopover {
       }
     } else {
       for (const trans of options.text.split(/\s{2,}/)) {
-        const transDiv = doc.createElement("div");
-        transDiv.className = "popover-translation";
-        transDiv.textContent = trans.trim();
+        const transDiv = element(doc, "div", "popover-translation", trans.trim());
         contentDiv.appendChild(transDiv);
       }
     }
     popover.appendChild(contentDiv);
 
     if (!isLoading && isSentence && !options.hasError && options.text) {
-      const footerDiv = doc.createElement("div");
-      footerDiv.className = "popover-footer";
+      const footerDiv = element(doc, "div", "popover-footer");
 
-      const engineTag = doc.createElement("span");
-      engineTag.className = options.isFallback ? "popover-engine-tag is-fallback" : "popover-engine-tag";
-      engineTag.textContent = options.engineLabel || "整句翻译";
+      const engineTag = element(
+        doc,
+        "span",
+        options.isFallback ? "popover-engine-tag is-fallback" : "popover-engine-tag",
+        options.engineLabel || "整句翻译",
+      );
 
-      const copyBtn = doc.createElement("button");
+      const copyBtn = element(doc, "button", "popover-copy-btn");
       copyBtn.type = "button";
-      copyBtn.className = "popover-copy-btn";
       copyBtn.title = "复制译文";
-      const copyLabel = doc.createElement("span");
-      copyLabel.textContent = "复制";
+      const copyLabel = element(doc, "span", "", "复制");
       copyBtn.append(createCopyIcon(doc), copyLabel);
 
       let copyResetTimer: number | null = null;
@@ -285,31 +272,32 @@ export class FingertipPopover {
         }
       });
 
-      copyBtn.addEventListener("click", async (e) => {
+      copyBtn.addEventListener("click", (e) => {
         e.stopPropagation();
-        try {
-          if (options.onCopy) {
-            await options.onCopy(options.text);
-          } else if (win.navigator?.clipboard?.writeText) {
-            await win.navigator.clipboard.writeText(options.text);
+        void (async () => {
+          try {
+            if (options.onCopy) {
+              await options.onCopy(options.text);
+            } else if (win.navigator?.clipboard?.writeText) {
+              await win.navigator.clipboard.writeText(options.text);
+            }
+          } catch {
+            // Clipboard permissions may fail in restricted contexts; still give non-blocking UI feedback.
           }
-        } catch {
-          // Clipboard permissions may fail in restricted contexts; still give non-blocking UI feedback.
-        }
-        copyBtn.classList.add("is-copied");
-        copyLabel.textContent = "已复制";
-        if (copyResetTimer !== null) {
-          win.clearTimeout(copyResetTimer);
-        }
-        copyResetTimer = win.setTimeout(() => {
-          copyResetTimer = null;
-          copyBtn.classList.remove("is-copied");
-          copyLabel.textContent = "复制";
-        }, 1500);
+          copyBtn.classList.add("is-copied");
+          copyLabel.textContent = "已复制";
+          if (copyResetTimer !== null) {
+            win.clearTimeout(copyResetTimer);
+          }
+          copyResetTimer = win.setTimeout(() => {
+            copyResetTimer = null;
+            copyBtn.classList.remove("is-copied");
+            copyLabel.textContent = "复制";
+          }, 1500);
+        })();
       });
 
-      const actionsDiv = doc.createElement("div");
-      actionsDiv.className = "popover-footer-actions";
+      const actionsDiv = element(doc, "div", "popover-footer-actions");
       if (options.direction === "zh2en") {
         actionsDiv.appendChild(
           createTtsButton(

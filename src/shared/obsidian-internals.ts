@@ -1,4 +1,4 @@
-import type { App, PluginManifest } from "obsidian";
+import type { PluginManifest } from "obsidian";
 
 export interface PopoutWindowRecord {
   win?: { closed?: boolean; document?: Document };
@@ -30,11 +30,11 @@ export interface ObsidianAppInternals {
   customCss?: { theme?: string };
 }
 
-export function getAppSetting(app: App | unknown): ObsidianSettingInternals | null {
+export function getAppSetting(app: unknown): ObsidianSettingInternals | null {
   return (app as ObsidianAppInternals | null | undefined)?.setting ?? null;
 }
 
-export function getSettingDocument(app: App | unknown): Document | null {
+export function getSettingDocument(app: unknown): Document | null {
   const setting = getAppSetting(app);
   if (!setting) return null;
   const popoutWin = typeof setting.getPopoutWindow === "function" ? setting.getPopoutWindow() : null;
@@ -51,15 +51,15 @@ export function getSettingDocument(app: App | unknown): Document | null {
   return null;
 }
 
-export function getAppPlugins(app: App | unknown): ObsidianPluginsInternals | null {
+export function getAppPlugins(app: unknown): ObsidianPluginsInternals | null {
   return (app as ObsidianAppInternals | null | undefined)?.plugins ?? null;
 }
 
-export function getCurrentThemeName(app: App | unknown): string {
+export function getCurrentThemeName(app: unknown): string {
   return (app as ObsidianAppInternals | null | undefined)?.customCss?.theme || "";
 }
 
-export function getFloatingSplit(app: App | unknown): unknown {
+export function getFloatingSplit(app: unknown): unknown {
   return (app as { workspace?: { floatingSplit?: unknown } } | null | undefined)?.workspace?.floatingSplit;
 }
 

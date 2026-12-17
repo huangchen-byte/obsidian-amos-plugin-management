@@ -118,8 +118,10 @@ function beginLoadingState(onLoadingChange?: (loading: boolean) => void): () => 
   return finish;
 }
 
-function resolveWin(targetWin?: Window): Window | undefined {
-  if (targetWin) return targetWin;
+type BrowserWindow = NonNullable<Document["defaultView"]>;
+
+function resolveWin(targetWin?: Window): BrowserWindow | undefined {
+  if (targetWin) return targetWin as BrowserWindow;
   return typeof window !== "undefined" ? window : undefined;
 }
 
@@ -127,9 +129,7 @@ function revokeCurrentUrl(targetWin?: Window): void {
   if (!currentObjectUrl) return;
   const urlToRevoke = currentObjectUrl;
   currentObjectUrl = null;
-  const urlApi =
-    (resolveWin(targetWin) as (Window & { URL?: typeof URL }) | undefined)?.URL ??
-    (typeof URL !== "undefined" ? URL : undefined);
+  const urlApi = resolveWin(targetWin)?.URL ?? (typeof URL !== "undefined" ? URL : undefined);
   try {
     urlApi?.revokeObjectURL?.(urlToRevoke);
   } catch {
@@ -208,8 +208,7 @@ export function speakWithBrowser(
   const win = resolveWin(targetWin);
   const synthesis = win?.speechSynthesis;
   const Utterance =
-    (win as (Window & { SpeechSynthesisUtterance?: typeof SpeechSynthesisUtterance }) | undefined)
-      ?.SpeechSynthesisUtterance ??
+    win?.SpeechSynthesisUtterance ??
     (typeof SpeechSynthesisUtterance !== "undefined" ? SpeechSynthesisUtterance : undefined);
   if (!synthesis || !Utterance) {
     return;
@@ -257,7 +256,7 @@ function playAudioSource(
     let settled = false;
     let tickerStarted = false;
     let rafId: number | null = null;
-    let intervalId: ReturnType<typeof setInterval> | null = null;
+    let intervalId: number | null = null;
 
     const stopTicker = () => {
       if (rafId !== null) {
@@ -265,7 +264,7 @@ function playAudioSource(
         rafId = null;
       }
       if (intervalId !== null) {
-        clearInterval(intervalId);
+        (win ?? window).clearInterval(intervalId);
         intervalId = null;
       }
       if (activeTickerStop === stopTicker) {
@@ -295,7 +294,7 @@ function playAudioSource(
       if (typeof win?.requestAnimationFrame === "function") {
         rafId = win.requestAnimationFrame(tick);
       } else {
-        intervalId = setInterval(tick, 50);
+        intervalId = (win ?? window).setInterval(tick, 50);
       }
     };
 
@@ -314,7 +313,7 @@ function playAudioSource(
       if (currentAudio === audio) {
         currentAudio = null;
       }
-      if (err) reject(err);
+      if (err) reject(err instanceof Error ? err : new Error(String(err)));
       else resolve();
     };
 
@@ -344,15 +343,9 @@ export async function speakWithBingNeural(
   const seq = ++playbackSeq;
 
   const win = resolveWin(targetWin);
-  const AudioCtor =
-    (win as (Window & { Audio?: typeof Audio }) | undefined)?.Audio ??
-    (typeof Audio !== "undefined" ? Audio : undefined);
-  const BlobCtor =
-    (win as (Window & { Blob?: typeof Blob }) | undefined)?.Blob ??
-    (typeof Blob !== "undefined" ? Blob : undefined);
-  const urlApi =
-    (win as (Window & { URL?: typeof URL }) | undefined)?.URL ??
-    (typeof URL !== "undefined" ? URL : undefined);
+  const AudioCtor = win?.Audio ?? (typeof Audio !== "undefined" ? Audio : undefined);
+  const BlobCtor = win?.Blob ?? (typeof Blob !== "undefined" ? Blob : undefined);
+  const urlApi = win?.URL ?? (typeof URL !== "undefined" ? URL : undefined);
 
   if (!AudioCtor || !BlobCtor || typeof urlApi?.createObjectURL !== "function") {
     speakWithBrowser(text, accent, targetWin, options?.ttsRate, options?.onProgress);
@@ -465,9 +458,7 @@ export function speakSmart(
   stopSpeech(targetWin);
   const seq = ++playbackSeq;
 
-  const AudioCtor =
-    (resolveWin(targetWin) as (Window & { Audio?: typeof Audio }) | undefined)?.Audio ??
-    (typeof Audio !== "undefined" ? Audio : undefined);
+  const AudioCtor = resolveWin(targetWin)?.Audio ?? (typeof Audio !== "undefined" ? Audio : undefined);
   if (!AudioCtor) {
     speakWithBrowser(word, accent, targetWin, options?.ttsRate, options?.onProgress);
     return;

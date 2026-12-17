@@ -99,8 +99,12 @@ export class ReleaseNotesModal extends Modal {
     nextBtn.title = "下一个版本（更早的版本）";
     nextBtn.setAttribute("aria-label", "下一个版本");
     nextBtn.hidden = true;
-    prevBtn.addEventListener("click", () => this.showIndex(this.index - 1));
-    nextBtn.addEventListener("click", () => this.showIndex(this.index + 1));
+    prevBtn.addEventListener("click", () => {
+      void this.showIndex(this.index - 1);
+    });
+    nextBtn.addEventListener("click", () => {
+      void this.showIndex(this.index + 1);
+    });
     stage.append(prevBtn, body, nextBtn);
 
     const actions = element(doc, "div", "pzn-actions");
