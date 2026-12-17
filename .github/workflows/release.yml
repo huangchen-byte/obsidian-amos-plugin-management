@@ -84,27 +84,48 @@ jobs:
         run: |
           # Obsidian 与 BRAT 只认 Release 里直接挂的 main.js / manifest.json / styles.css，
           # GitHub 自动附带的 Source code.zip 不能当插件包用。
-          EXISTING=$(gh release view "$VERSION" --json isDraft --jq '.isDraft' 2>/dev/null || echo "missing")
-          if [ "$EXISTING" = "false" ]; then
-            echo "Release $VERSION 已正式发布，不覆盖已有产物" >&2
-            exit 1
-          fi
-          if [ "$EXISTING" = "true" ]; then
-            echo "发现同名草稿 Release，补齐三件套后发布"
-            gh release upload "$VERSION" main.js manifest.json styles.css --clobber
-            gh release edit "$VERSION" \
-              --draft=false \
-              --title "$VERSION" \
-              --notes-file release-notes.md \
-              --latest
-          else
-            gh release create "$VERSION" \
-              main.js manifest.json styles.css \
-              --verify-tag \
-              --title "$VERSION" \
-              --notes-file release-notes.md \
-              --latest
-          fi
+          publish_release() {
+            EXISTING=$(gh release view "$VERSION" --json isDraft --jq '.isDraft' 2>/dev/null || echo "missing")
+            if [ "$EXISTING" = "false" ]; then
+              echo "Release $VERSION 已正式发布，不覆盖已有产物" >&2
+              return 2
+            fi
+            if [ "$EXISTING" = "true" ]; then
+              echo "发现同名草稿 Release，补齐三件套后发布"
+              gh release upload "$VERSION" main.js manifest.json styles.css --clobber &&
+              gh release edit "$VERSION" \
+                --draft=false \
+                --title "$VERSION" \
+                --notes-file release-notes.md \
+                --latest
+            else
+              gh release create "$VERSION" \
+                main.js manifest.json styles.css \
+                --verify-tag \
+                --title "$VERSION" \
+                --notes-file release-notes.md \
+                --latest
+            fi
+          }
+
+          MAX_ATTEMPTS=3
+          for attempt in $(seq 1 "$MAX_ATTEMPTS"); do
+            if publish_release; then
+              exit 0
+            else
+              rc=$?
+            fi
+            if [ "$rc" -eq 2 ]; then
+              exit 1
+            fi
+            if [ "$attempt" -lt "$MAX_ATTEMPTS" ]; then
+              wait_sec=$((attempt * 5))
+              echo "创建 Release 第 ${attempt}/${MAX_ATTEMPTS} 次失败（退出码 ${rc}），${wait_sec} 秒后重试..." >&2
+              sleep "$wait_sec"
+            fi
+          done
+          echo "创建 Release 连续失败 ${MAX_ATTEMPTS} 次，已中止" >&2
+          exit 1
 
       - name: Generate artifact attestations
         uses: actions/attest-build-provenance@v2
