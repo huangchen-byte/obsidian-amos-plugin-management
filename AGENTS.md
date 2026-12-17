@@ -62,3 +62,4 @@ npm run verify     # 完整验证：check + build + test
 
 * 修改 `src/` 或 `src/styles/` 后必须运行 `npm run build` 并一并提交更新后的 `main.js` / `styles.css`（`tests/build-integrity.test.ts` 与 CI 会验证构建产物与源码严格一致）。
 * 新功能或缺陷修复应同步补充或更新 `tests/` 下的对应单元测试。
+* **打包后同步部署至本机 Obsidian**：执行 `npm run build` 后，若目标目录 `D:\Sync\AmosNote\.obsidian\plugins\amos-extension-manager\` 存在，直接将根目录生成的 `main.js`、`manifest.json`、`styles.css` 复制更新到该目录（禁止覆盖或删除其中的 `data.json`、`ui-translations.json`、`ui-progress-*.json` 等本机用户数据文件）。

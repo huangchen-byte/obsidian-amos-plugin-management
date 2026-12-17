@@ -12,7 +12,7 @@ export type FingertipBingVoiceZh =
   | "zh-CN-YunxiNeural"
   | "zh-CN-XiaoyiNeural"
   | "zh-CN-YunyangNeural"
-  | "zh-CN-XiaochenNeural";
+  | "zh-CN-YunjianNeural";
 export type FingertipTtsRate = "-20%" | "-10%" | "+0%" | "+10%" | "+20%";
 
 export const FINGERTIP_MAX_SENTENCE_LENGTH = 2000;
@@ -37,7 +37,7 @@ const ZH_VOICES = new Set<FingertipBingVoiceZh>([
   "zh-CN-YunxiNeural",
   "zh-CN-XiaoyiNeural",
   "zh-CN-YunyangNeural",
-  "zh-CN-XiaochenNeural",
+  "zh-CN-YunjianNeural",
 ]);
 const TTS_RATES = new Set<FingertipTtsRate>(["-20%", "-10%", "+0%", "+10%", "+20%"]);
 

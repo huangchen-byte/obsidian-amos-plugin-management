@@ -1,7 +1,7 @@
 import { element, isRecord, type WindowConfig } from "../shared";
 
 export const WINDOW_DEFAULTS = Object.freeze({
-  defaultWidth: 1200,
+  defaultWidth: 1350,
   defaultHeight: 850,
   contentWidth: "full" as const,
   navMode: "custom" as const,

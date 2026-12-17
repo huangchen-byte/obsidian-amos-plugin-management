@@ -2,6 +2,7 @@ import {
   YOUDAO_SENTENCE_MAX_CHUNK,
   classifyLookupText,
   detectDirection,
+  expandCompoundIdentifierForTranslation,
   hasCjk,
   isYoudaoSentenceEligible,
   type LookupKind,
@@ -11,6 +12,7 @@ import {
   SentenceEngineError,
   translateGoogle,
   translateMicrosoft,
+  translateMyMemory,
   translateTencent,
   translateWithActiveService,
   translateYoudaoSentence,
@@ -105,7 +107,19 @@ async function runFreeChain(
     return msRes;
   } catch (msErr) {
     if (isCancelled(msErr, signal)) throw msErr;
-    return await translateTencent(text, direction, signal);
+    try {
+      return await translateTencent(text, direction, signal);
+    } catch (txErr) {
+      if (isCancelled(txErr, signal)) throw txErr;
+      if (isYoudaoSentenceEligible(text) && text.length <= 450) {
+        try {
+          return await translateMyMemory(text, direction, signal);
+        } catch (mmErr) {
+          if (isCancelled(mmErr, signal)) throw mmErr;
+        }
+      }
+      throw txErr;
+    }
   }
 }
 
@@ -221,5 +235,6 @@ export async function translateSelection(
     }
   }
 
-  return await runSentenceRoute(trimmed, options);
+  const expanded = options.sentenceEngine !== "service" ? expandCompoundIdentifierForTranslation(trimmed) : null;
+  return await runSentenceRoute(expanded ?? trimmed, options);
 }

@@ -10,6 +10,57 @@ const NON_ZH_EN_SCRIPT_RE =
   /[\u3040-\u30ff\uac00-\ud7af\u1100-\u11ff\u0400-\u04ff\u0600-\u06ff\u0370-\u03ff\u0e00-\u0e7f]/;
 const ENGLISH_WORD_OR_PHRASE_RE =
   /^[A-Za-z]+(?:[-'][A-Za-z]+)*(?:\s+[A-Za-z]+(?:[-'][A-Za-z]+)*){0,2}$/;
+const COMPOUND_IDENTIFIER_RE = /^[A-Za-z0-9]+(?:[_‐‑-][A-Za-z0-9]+)*$/;
+const IDENTIFIER_SEPARATOR_RE = /[_‐‑-]/;
+const IDENTIFIER_CAMEL_RE = /[a-z0-9][A-Z]|[A-Z]{2,}[a-z]/;
+const PROTECTED_TRANSLATION_WORDS = new Set<string>([
+  "iPhone",
+  "iPad",
+  "iPod",
+  "iOS",
+  "iCloud",
+  "iTunes",
+  "eBay",
+  "YouTube",
+  "LaTeX",
+  "KaTeX",
+]);
+const UNAMBIGUOUS_ACRONYMS_LOWER = new Set<string>([
+  "api",
+  "http",
+  "https",
+  "xml",
+  "html",
+  "css",
+  "sql",
+  "url",
+  "uri",
+  "json",
+  "yaml",
+  "cli",
+  "sdk",
+  "tts",
+  "gpu",
+  "cpu",
+  "dom",
+  "ssh",
+  "tls",
+  "ssl",
+  "jwt",
+  "uuid",
+  "mcp",
+  "llm",
+]);
+const PRESERVE_UPPERCASE_ACRONYMS = new Set<string>([
+  ...UNAMBIGUOUS_ACRONYMS_LOWER,
+  "id",
+  "io",
+  "os",
+  "db",
+  "ai",
+  "ui",
+  "ux",
+]);
 
 /**
  * Checks whether the text contains CJK ideographs.
@@ -49,4 +100,52 @@ export function isYoudaoSentenceEligible(text: string): boolean {
     return false;
   }
   return hasCjk(text) || /[A-Za-z]/.test(text);
+}
+
+/**
+ * Expands standalone hyphenated, snake_case, or camelCase technical identifiers into space-separated
+ * words for sentence translation fallback, returning null when the input does not need expansion.
+ */
+export function expandCompoundIdentifierForTranslation(text: string): string | null {
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.length > 64 || /\s/.test(trimmed) || /^\d+$/.test(trimmed)) {
+    return null;
+  }
+  if (!COMPOUND_IDENTIFIER_RE.test(trimmed) || PROTECTED_TRANSLATION_WORDS.has(trimmed)) {
+    return null;
+  }
+  if (!IDENTIFIER_SEPARATOR_RE.test(trimmed) && !IDENTIFIER_CAMEL_RE.test(trimmed)) {
+    return null;
+  }
+
+  const rawParts = trimmed
+    .split(/[_‐‑-]+/)
+    .flatMap((seg) =>
+      seg
+        .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+        .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+        .split(/\s+/),
+    )
+    .filter(Boolean);
+
+  if (rawParts.length === 0) {
+    return null;
+  }
+
+  const outParts = rawParts.map((part, idx) => {
+    const lower = part.toLowerCase();
+    if (UNAMBIGUOUS_ACRONYMS_LOWER.has(lower)) {
+      return part.toUpperCase();
+    }
+    if (/^[A-Z]{2,}$/.test(part)) {
+      return PRESERVE_UPPERCASE_ACRONYMS.has(lower) ? part : lower;
+    }
+    if (/^[A-Z][a-z]+$/.test(part) && (rawParts.length > 1 || idx > 0)) {
+      return lower;
+    }
+    return part;
+  });
+
+  const expanded = outParts.join(" ");
+  return expanded !== trimmed ? expanded : null;
 }

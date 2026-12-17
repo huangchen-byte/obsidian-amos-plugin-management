@@ -293,7 +293,7 @@ export function renderFingertipPanel(panel: HTMLElement, ctx: SettingsPanelConte
           .addOption("zh-CN-YunxiNeural", "云希（男声 · 自然）")
           .addOption("zh-CN-XiaoyiNeural", "晓伊（女声 · 活泼）")
           .addOption("zh-CN-YunyangNeural", "云扬（男声 · 播音）")
-          .addOption("zh-CN-XiaochenNeural", "晓辰（女声 · 亲切）")
+          .addOption("zh-CN-YunjianNeural", "云健（男声 · 沉稳）")
           .setValue(cfg.bingVoiceZh)
           .setDisabled(controlsDisabled)
           .onChange((value) => {

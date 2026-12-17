@@ -74,6 +74,6 @@ await build({
   platform: "browser",
   target: ["es2022", "safari15.6", "chrome100"],
   banner: { js: banner },
-  external: ["obsidian", "node:crypto", "node:fs/promises", "node:path", "node:os"],
+  external: ["obsidian", "node:crypto", "node:fs/promises", "node:path", "node:os", "node:tls", "node:net"],
   outfile: path.join(root, "main.js"),
 });

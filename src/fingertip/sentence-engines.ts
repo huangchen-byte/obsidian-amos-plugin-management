@@ -18,6 +18,8 @@ export type { BingSession, EngineErrorCode };
 const FREE_TIMEOUT_MS = 8000;
 const SERVICE_TIMEOUT_MS = 20000;
 const YOUDAO_JSONAPI_ENDPOINT = "https://dict.youdao.com/jsonapi_s";
+const EDGE_TRANSLATE_ENDPOINT = "https://edge.microsoft.com/translate/translatetext";
+const MYMEMORY_ENDPOINT = "https://api.mymemory.translated.net/get";
 const GOOGLE_ENDPOINT = "https://translate.googleapis.com/translate_a/single";
 const GOOGLE_CLIENTS5_ENDPOINT = "https://clients5.google.com/translate_a/t";
 const TENCENT_ENDPOINT = "https://transmart.qq.com/api/imt";
@@ -32,7 +34,7 @@ const TENCENT_CLIENT_KEY = `browser-chrome-130.0.0-Windows_10-${Math.random().to
 export interface SentenceTranslationResult {
   translation: string;
   direction: TranslationDirection;
-  engineId: Exclude<FingertipSentenceEngine, "auto">;
+  engineId: Exclude<FingertipSentenceEngine, "auto"> | "mymemory";
   engineLabel: string;
 }
 
@@ -67,14 +69,54 @@ function parseMicrosoftBody(json: unknown): string {
   return trans.text;
 }
 
+async function translateMicrosoftEdge(
+  text: string,
+  direction: TranslationDirection,
+  signal?: AbortSignal,
+): Promise<string> {
+  const from = direction === "zh2en" ? "zh-CHS" : "";
+  const to = direction === "zh2en" ? "en" : "zh-CHS";
+  const url = `${EDGE_TRANSLATE_ENDPOINT}?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
+  const res = await requestWithTimeout(
+    {
+      url,
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "User-Agent": EDGE_UA,
+      },
+      body: JSON.stringify([text]),
+    },
+    { timeoutMs: FREE_TIMEOUT_MS, signal, serviceName: "微软翻译" },
+  );
+
+  if (res.status < 200 || res.status >= 300) {
+    throw new SentenceEngineError("HTTP", `微软翻译请求失败（HTTP ${res.status}）`, {
+      status: res.status,
+      serviceName: "微软翻译",
+    });
+  }
+
+  return parseMicrosoftBody(parseJsonResponse(res, "微软翻译"));
+}
+
 /**
- * Translates text using Microsoft Bing web translator with token caching and single-retry refresh on 205/401.
+ * Translates text using Microsoft Edge direct translate endpoint with Bing web translator fallback.
  */
 export async function translateMicrosoft(
   text: string,
   direction: TranslationDirection,
   signal?: AbortSignal,
 ): Promise<SentenceTranslationResult> {
+  try {
+    const edgeTranslation = await translateMicrosoftEdge(text, direction, signal);
+    return { translation: edgeTranslation, direction, engineId: "microsoft", engineLabel: "微软翻译" };
+  } catch (edgeErr) {
+    if (signal?.aborted || (edgeErr instanceof SentenceEngineError && edgeErr.code === "CANCEL")) {
+      throw edgeErr;
+    }
+  }
+
   const once = async (forceRefresh: boolean): Promise<string> => {
     const session = await getBingSession(forceRefresh, signal);
     const fromLang = direction === "zh2en" ? "zh-Hans" : "auto-detect";
@@ -122,6 +164,58 @@ export async function translateMicrosoft(
     }
     throw err;
   }
+}
+
+/**
+ * Translates short Chinese/English text using MyMemory free GET API as a final fallback.
+ */
+export async function translateMyMemory(
+  text: string,
+  direction: TranslationDirection,
+  signal?: AbortSignal,
+): Promise<SentenceTranslationResult> {
+  const langpair = direction === "zh2en" ? "zh-CN|en" : "en|zh-CN";
+  const query = new URLSearchParams({
+    q: text,
+    langpair,
+  });
+  const res = await requestWithTimeout(
+    {
+      url: `${MYMEMORY_ENDPOINT}?${query.toString()}`,
+      method: "GET",
+      headers: {
+        "User-Agent": CHROME_UA,
+        Accept: "application/json",
+      },
+    },
+    { timeoutMs: FREE_TIMEOUT_MS, signal, serviceName: "MyMemory" },
+  );
+
+  if (res.status < 200 || res.status >= 300) {
+    throw new SentenceEngineError("HTTP", `MyMemory 请求失败（HTTP ${res.status}）`, {
+      status: res.status,
+      serviceName: "MyMemory",
+    });
+  }
+
+  const json = parseJsonResponse(res, "MyMemory");
+  if (
+    !isRecord(json) ||
+    json.quotaFinished === true ||
+    Number(json.responseStatus) !== 200 ||
+    !isRecord(json.responseData) ||
+    typeof json.responseData.translatedText !== "string" ||
+    !json.responseData.translatedText.trim()
+  ) {
+    throw new SentenceEngineError("BAD_RESPONSE", "MyMemory 返回了无法识别的结果", { serviceName: "MyMemory" });
+  }
+
+  return {
+    translation: json.responseData.translatedText.trim(),
+    direction,
+    engineId: "mymemory",
+    engineLabel: "MyMemory",
+  };
 }
 
 /**

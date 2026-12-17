@@ -34,7 +34,7 @@ function extractBingHost(html: string): string {
     try {
       const url = new URL(canonicalMatch[1]);
       if (url.protocol === "https:" && (url.hostname === "bing.com" || url.hostname.endsWith(".bing.com"))) {
-        return url.host;
+        return url.hostname;
       }
     } catch {
       // Fallback to cn.bing.com on invalid canonical URL.
@@ -49,7 +49,9 @@ function extractBingHost(html: string): string {
 export function parseBingAuth(html: string, now = Date.now()): BingSession {
   const abuse = html.match(/params_AbusePreventionHelper\s*=\s*\[\s*(\d+)\s*,\s*"([^"]+)"\s*,\s*(\d+)\s*\]/);
   const ig = html.match(/IG\s*:\s*"([A-Fa-f0-9]+)"/);
-  const iid = html.match(/data-iid\s*=\s*"([^"]+)"/);
+  const iid =
+    html.match(/data-iid\s*=\s*"(translator\.[^"]+)"/) ??
+    html.match(/data-iid\s*=\s*"([^"]+)"/);
 
   if (!abuse || !ig || !iid) {
     throw new SentenceEngineError("BAD_RESPONSE", "微软翻译页面凭证解析失败", { serviceName: "微软翻译" });

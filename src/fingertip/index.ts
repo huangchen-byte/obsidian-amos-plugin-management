@@ -3,12 +3,22 @@ export {
   YOUDAO_SENTENCE_MAX_CHUNK,
   classifyLookupText,
   detectDirection,
+  expandCompoundIdentifierForTranslation,
   hasCjk,
   isYoudaoSentenceEligible,
   type LookupKind,
   type TranslationDirection,
 } from "./classifier";
 export { FINGERTIP_CONFLICT_PLUGIN_ID, FingertipController, type FingertipHost } from "./controller";
+export {
+  adjustEdgeClockSkewFromDateHeader,
+  buildEdgeSsml,
+  fetchEdgeTtsAudio,
+  generateSecMsGecV2,
+  resetEdgeClockSkew,
+  setEdgeTtsFetcherForTest,
+  type EdgeTtsFetcher,
+} from "./edge-tts";
 export { SentenceEngineError, type EngineErrorCode } from "./engine-http";
 export { FingertipPopover, calculateBestPosition, type FingertipPopoverOptions } from "./popover";
 export {
@@ -20,6 +30,7 @@ export {
   cleanTranslationOutput,
   translateGoogle,
   translateMicrosoft,
+  translateMyMemory,
   translateTencent,
   translateWithActiveService,
   translateYoudaoSentence,
@@ -38,6 +49,7 @@ export {
   stopSpeech,
 } from "./tts";
 export {
+  BING_TTS_MAX_CHARS,
   escapeSsml,
   estimateCharIndexInChunk,
   rateToMultiplier,
@@ -48,6 +60,13 @@ export {
   type TtsProgressEvent,
   type TtsTextChunk,
 } from "./tts-chunker";
+export {
+  PRONUNCIATION_OVERRIDES,
+  normalizeForTts,
+  shouldBypassYoudaoWord,
+  type NormalizedTtsResult,
+  type TtsTextSpan,
+} from "./tts-normalizer";
 export {
   FINGERTIP_DEFAULTS,
   FINGERTIP_MAX_SENTENCE_LENGTH,

@@ -7,7 +7,7 @@ import { noticeMessages, resetNotices } from "./obsidian-runtime";
 describe("设置窗口配置归一化与 WindowChromeController", () => {
   test("windowData 归一化越界值与非法的宽度/导航模式", () => {
     expect(windowData(null)).toEqual({
-      defaultWidth: 1200,
+      defaultWidth: 1350,
       defaultHeight: 850,
       contentWidth: "full",
       navMode: "custom",
@@ -76,13 +76,13 @@ describe("设置窗口配置归一化与 WindowChromeController", () => {
     });
 
     controller.applySettingsWindowMemory();
-    expect(localStorageMap.get(SETTINGS_MEMORY_KEY)).toEqual({ width: 1200, height: 850 });
+    expect(localStorageMap.get(SETTINGS_MEMORY_KEY)).toEqual({ width: 1350, height: 850 });
 
     localStorageMap.set(SETTINGS_MEMORY_KEY, { width: 100, height: 1500 });
     expect(controller.rememberedWindowSize()).toEqual({ width: 400, height: 1500 });
 
     controller.resetSettingsWindowMemory();
-    expect(localStorageMap.get(SETTINGS_MEMORY_KEY)).toEqual({ width: 1200, height: 850 });
+    expect(localStorageMap.get(SETTINGS_MEMORY_KEY)).toEqual({ width: 1350, height: 850 });
     expect(noticeMessages.some((m) => m.includes("已重置"))).toBe(true);
   });
 
@@ -187,15 +187,15 @@ describe("设置窗口配置归一化与 WindowChromeController", () => {
       expect(setting.popout?.win.outerHeight).toBe(865);
 
       controller.resetSettingsWindowMemory();
-      expect(localStorageMap.get(SETTINGS_MEMORY_KEY)).toEqual({ width: 1200, height: 850 });
+      expect(localStorageMap.get(SETTINGS_MEMORY_KEY)).toEqual({ width: 1350, height: 850 });
       expect(setting.popoutStorageKey).toBeNull();
 
       setting.close();
-      expect(localStorageMap.get(SETTINGS_MEMORY_KEY)).toEqual({ width: 1200, height: 850 });
+      expect(localStorageMap.get(SETTINGS_MEMORY_KEY)).toEqual({ width: 1350, height: 850 });
       expect(setting.popoutStorageKey).toBe(SETTINGS_MEMORY_KEY);
 
       setting.open();
-      expect(setting.popout?.win.outerWidth).toBe(1200);
+      expect(setting.popout?.win.outerWidth).toBe(1350);
       expect(setting.popout?.win.outerHeight).toBe(850);
 
       setting.popout!.win.outerWidth = 1360;
@@ -207,12 +207,12 @@ describe("设置窗口配置归一化与 WindowChromeController", () => {
       setting.open();
       controller.resetSettingsWindowMemory();
       rawClose();
-      expect(localStorageMap.get(SETTINGS_MEMORY_KEY)).toEqual({ width: 1200, height: 850 });
+      expect(localStorageMap.get(SETTINGS_MEMORY_KEY)).toEqual({ width: 1350, height: 850 });
       expect(setting.popoutStorageKey).toBeNull();
 
       setting.open();
       expect(setting.popoutStorageKey).toBe(SETTINGS_MEMORY_KEY);
-      expect(setting.popout?.win.outerWidth).toBe(1200);
+      expect(setting.popout?.win.outerWidth).toBe(1350);
       expect(setting.popout?.win.outerHeight).toBe(850);
 
       // 场景 3：重置后窗口仍未关闭期间再次调用 open()，不得提前恢复 popoutStorageKey
@@ -220,7 +220,7 @@ describe("设置窗口配置归一化与 WindowChromeController", () => {
       setting.open();
       expect(setting.popoutStorageKey).toBeNull();
       setting.close();
-      expect(localStorageMap.get(SETTINGS_MEMORY_KEY)).toEqual({ width: 1200, height: 850 });
+      expect(localStorageMap.get(SETTINGS_MEMORY_KEY)).toEqual({ width: 1350, height: 850 });
       expect(setting.popoutStorageKey).toBe(SETTINGS_MEMORY_KEY);
 
       // 场景 4：窗口未打开时重置，不清空 popoutStorageKey，下次打开拖动后正常保存

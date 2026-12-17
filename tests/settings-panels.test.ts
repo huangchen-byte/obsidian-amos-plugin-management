@@ -601,7 +601,7 @@ describe("5 个设置页签各自独立的交互验证", () => {
 
       const resetBtn = [...panel.querySelectorAll("button")].find((b) => b.textContent === "重置为默认")!;
       resetBtn.click();
-      expect(panel.querySelector(".pzn-window-memory .setting-item-description")!.textContent).toContain("1200 × 850");
+      expect(panel.querySelector(".pzn-window-memory .setting-item-description")!.textContent).toContain("1350 × 850");
     } finally {
       root.remove();
       plugin.dispose();

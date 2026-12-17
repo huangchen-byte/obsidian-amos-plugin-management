@@ -65,7 +65,7 @@ describe("离线预置资料、展示清洗与清单扫描", () => {
   });
 
   test("扩充的离线资料具有中文别名和说明，长度合法且没有已知翻译错误残留", () => {
-    expect(BUILTINS.size).toBe(10313);
+    expect(BUILTINS.size).toBe(10314);
     for (const [id, [alias, description]] of BUILTINS) {
       expect(id.trim() && alias.trim() && description.trim()).toBeTruthy();
       expect(alias.length).toBeLessThanOrEqual(80);
@@ -91,9 +91,10 @@ describe("离线预置资料、展示清洗与清单扫描", () => {
     expect(getNote(data, "granola-sync-plus").alias).toBe("Granola AI 会议笔记同步");
     expect(getNote(data, "zoyclip").description).toMatch(/9:16 竖屏短视频/);
     expect(getNote(data, "blinks").description).toMatch(/块链接/);
+    expect(getNote(data, "amos-extension-manager").alias).toBe("Amos 扩展管理");
 
     const retained = new Set([
-      "ai-knowledge-hub", "almagest", "authors-toolbox", "auto-anki", "bases-kanban", "bases-pill-colors",
+      "ai-knowledge-hub", "almagest", "amos-extension-manager", "authors-toolbox", "auto-anki", "bases-kanban", "bases-pill-colors",
       "bastion", "bindery", "busqueda-sin-tildes", "claudian", "dada-todo-list", "data-files-editor",
       "file-master", "floating-sticky-notes", "folder-focus", "glasscockpit", "graph-colour-spawn",
       "graph-spawn", "graphnosis", "gyazo", "hermes-studio", "i18n", "image-workflow", "inkflow",

@@ -78,7 +78,7 @@ Manage all translation backends in one tab with isolated per-provider drafts:
 
 ### 6. Settings Window Size Memory & Widescreen Layout
 
-- **Automatic Size & Position Memory**: Remembers the pop-out settings window dimensions and position automatically (default `1200 × 850 px`, customizable width `400–7680 px` and height `300–4320 px`) with one-click reset.
+- **Automatic Size & Position Memory**: Remembers the pop-out settings window dimensions and position automatically (default `1350 × 850 px`, customizable width `400–7680 px` and height `300–4320 px`) with one-click reset.
 - **Content Width Presets (Instant)**: *Full Width 100% (Default)*, *Follow Window 90%*, or *Official Default 700px Centered*.
 - **Sidebar Navigation Width (Instant)**: *Custom Width* (`210–420 px` live slider), *Follow Window 25%*, or *Official Default (capped at 250px)*.
 

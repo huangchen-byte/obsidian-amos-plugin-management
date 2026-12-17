@@ -2,7 +2,9 @@ import { requestUrl } from "obsidian";
 import { defaultClock } from "../shared";
 import { BING_EDGE_UA, getBingSession } from "./bing-session";
 import { classifyLookupText, hasCjk } from "./classifier";
+import { fetchEdgeTtsAudio } from "./edge-tts";
 import {
+  BING_TTS_MAX_CHARS,
   escapeSsml,
   estimateCharIndexInChunk,
   rateToMultiplier,
@@ -13,6 +15,7 @@ import {
   type TtsProgressEvent,
   type TtsTextChunk,
 } from "./tts-chunker";
+import { normalizeForTts, shouldBypassYoudaoWord } from "./tts-normalizer";
 import {
   FINGERTIP_DEFAULTS,
   type FingertipAccent,
@@ -137,6 +140,14 @@ function revokeCurrentUrl(targetWin?: Window): void {
   }
 }
 
+const BING_MALE_VOICES = new Set<string>([
+  "en-US-GuyNeural",
+  "en-GB-RyanNeural",
+  "zh-CN-YunxiNeural",
+  "zh-CN-YunyangNeural",
+  "zh-CN-YunjianNeural",
+]);
+
 /**
  * Fetches MP3 audio bytes from Bing Translator's neural TTS endpoint with 401 session refresh and transient retry.
  */
@@ -144,9 +155,10 @@ export async function fetchBingTtsAudio(
   chunk: string,
   params: { lang: string; voice: string; rate: FingertipTtsRate },
 ): Promise<ArrayBuffer> {
+  const gender = BING_MALE_VOICES.has(params.voice) ? "Male" : "Female";
   const once = async (forceRefresh: boolean, retryOn5xx: boolean): Promise<ArrayBuffer> => {
     const session = await getBingSession(forceRefresh);
-    const ssml = `<speak version='1.0' xml:lang='${params.lang}'><voice xml:lang='${params.lang}' name='${params.voice}'><prosody rate='${params.rate}'>${escapeSsml(chunk)}</prosody></voice></speak>`;
+    const ssml = `<speak version='1.0' xml:lang='${params.lang}'><voice xml:lang='${params.lang}' xml:gender='${gender}' name='${params.voice}'><prosody rate='${params.rate}'>${escapeSsml(chunk)}</prosody></voice></speak>`;
     const body = new URLSearchParams({
       ssml,
       token: session.token,
@@ -215,9 +227,15 @@ export function speakWithBrowser(
   }
 
   lastSpeechWin = win;
+  const normalized = normalizeForTts(text);
+  const spokenText = normalized.spokenText;
+  if (!spokenText) {
+    return;
+  }
+
   const progress = beginProgressState(onProgress);
-  const utterance = new Utterance(text);
-  utterance.lang = hasCjk(text) ? "zh-CN" : accent === "uk" ? "en-GB" : "en-US";
+  const utterance = new Utterance(spokenText);
+  utterance.lang = hasCjk(spokenText) ? "zh-CN" : accent === "uk" ? "en-GB" : "en-US";
   utterance.rate = rate ? rateToMultiplier(rate) : 0.9;
   utterance.pitch = 1;
   if (onProgress) {
@@ -225,7 +243,8 @@ export function speakWithBrowser(
     utterance.onboundary = (event: SpeechSynthesisEvent) => {
       const charIndex = typeof event.charIndex === "number" ? event.charIndex : 0;
       const charLength = typeof event.charLength === "number" && event.charLength > 0 ? event.charLength : 1;
-      progress.emitProgress(Math.min(text.length, charIndex + charLength));
+      const spokenEnd = Math.min(spokenText.length, charIndex + charLength);
+      progress.emitProgress(normalized.mapSpokenIndexToRaw(spokenEnd));
     };
     utterance.onend = () => progress.finish();
     utterance.onerror = () => progress.finish();
@@ -329,6 +348,17 @@ function playAudioSource(
   });
 }
 
+async function fetchMicrosoftNeuralTtsAudio(
+  chunk: string,
+  params: { lang: string; voice: string; rate: FingertipTtsRate },
+): Promise<ArrayBuffer> {
+  try {
+    return await fetchEdgeTtsAudio(chunk, params);
+  } catch {
+    return fetchBingTtsAudio(chunk, params);
+  }
+}
+
 /**
  * Synthesizes and plays text sequentially using Bing Neural TTS, falling back to browser TTS if unavailable.
  */
@@ -352,7 +382,41 @@ export async function speakWithBingNeural(
     return false;
   }
 
-  const chunks = splitTextForBingTtsWithOffsets(text);
+  const rawChunks = splitTextForBingTtsWithOffsets(text);
+  if (rawChunks.length === 0) return false;
+
+  interface SynthesisChunk {
+    spokenText: string;
+    rawStart: number;
+    rawEnd: number;
+    mapLocalToRaw: (localSpokenIdx: number) => number;
+  }
+
+  const chunks: SynthesisChunk[] = [];
+  for (const rawChunk of rawChunks) {
+    const norm = normalizeForTts(rawChunk.text);
+    if (!norm.spokenText) continue;
+    if (norm.spokenText.length <= BING_TTS_MAX_CHARS) {
+      chunks.push({
+        spokenText: norm.spokenText,
+        rawStart: rawChunk.start,
+        rawEnd: rawChunk.end,
+        mapLocalToRaw: (idx) => Math.min(rawChunk.end, rawChunk.start + norm.mapSpokenIndexToRaw(idx)),
+      });
+    } else {
+      const subChunks = splitTextForBingTtsWithOffsets(norm.spokenText, BING_TTS_MAX_CHARS);
+      for (const sub of subChunks) {
+        const subRawStart = Math.min(rawChunk.end, rawChunk.start + norm.mapSpokenIndexToRaw(sub.start));
+        const subRawEnd = Math.min(rawChunk.end, rawChunk.start + norm.mapSpokenIndexToRaw(sub.end));
+        chunks.push({
+          spokenText: sub.text,
+          rawStart: subRawStart,
+          rawEnd: subRawEnd,
+          mapLocalToRaw: (idx) => Math.min(rawChunk.end, rawChunk.start + norm.mapSpokenIndexToRaw(sub.start + idx)),
+        });
+      }
+    }
+  }
   if (chunks.length === 0) return false;
 
   const { lang, voice } = resolveBingVoice(text, accent, options);
@@ -366,7 +430,7 @@ export async function speakWithBingNeural(
       if (seq !== playbackSeq) return false;
       const chunk = chunks[i];
       try {
-        const buffer = await fetchBingTtsAudio(chunk.text, { lang, voice, rate });
+        const buffer = await fetchMicrosoftNeuralTtsAudio(chunk.spokenText, { lang, voice, rate });
         if (seq !== playbackSeq) return false;
 
         const blob = new BlobCtor([buffer], { type: "audio/mpeg" });
@@ -382,19 +446,19 @@ export async function speakWithBingNeural(
               finishLoading();
               progress.emitStart();
               if (i === 0) {
-                progress.emitProgress(chunk.start);
+                progress.emitProgress(chunk.rawStart);
               }
             },
             win,
             options?.onProgress
               ? (ratio) => {
-                  const localIdx = estimateCharIndexInChunk(chunk.text, ratio);
-                  progress.emitProgress(Math.min(chunk.end, chunk.start + localIdx));
+                  const localIdx = estimateCharIndexInChunk(chunk.spokenText, ratio);
+                  progress.emitProgress(Math.min(chunk.rawEnd, chunk.mapLocalToRaw(localIdx)));
                 }
               : undefined,
           );
           if (seq === playbackSeq) {
-            progress.emitProgress(chunk.end);
+            progress.emitProgress(chunk.rawEnd);
           }
         } finally {
           if (currentObjectUrl === objectUrl) {
@@ -448,7 +512,13 @@ export function speakSmart(
   }
 
   const trimmed = word.trim();
-  const useYoudaoWord = !hasCjk(trimmed) && classifyLookupText(trimmed) === "word" && trimmed.length <= 36;
+  const useYoudaoWord =
+    !hasCjk(trimmed) &&
+    classifyLookupText(trimmed) === "word" &&
+    trimmed.length <= 36 &&
+    !shouldBypassYoudaoWord(trimmed, {
+      preferYoudaoHyphenWord: options?.preferYoudaoHyphenWord,
+    });
   if (!useYoudaoWord) {
     void speakWithBingNeural(word, accent, targetWin, options);
     return;

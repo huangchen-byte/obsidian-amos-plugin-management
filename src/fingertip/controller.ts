@@ -32,6 +32,7 @@ export class FingertipController {
   private docs = new Map<Document, DocumentListeners>();
   private requestSeq = 0;
   private activeAbort: AbortController | null = null;
+  private lastDictPhoneticWord: string | null = null;
 
   constructor(private host: FingertipHost) {}
 
@@ -102,6 +103,7 @@ export class FingertipController {
       if (evt.key === "Escape") {
         this.requestSeq++;
         this.cancelActiveRequest();
+        this.lastDictPhoneticWord = null;
         this.popover.hide();
       }
     };
@@ -127,6 +129,7 @@ export class FingertipController {
     if (!cfg.enabled || this.hasConflict()) {
       this.requestSeq++;
       this.cancelActiveRequest();
+      this.lastDictPhoneticWord = null;
       this.popover.hide();
       stopAll();
     }
@@ -150,6 +153,8 @@ export class FingertipController {
         bingVoiceEnGb: cfg.bingVoiceEnGb,
         bingVoiceZh: cfg.bingVoiceZh,
         ttsRate: cfg.ttsRate,
+        preferYoudaoHyphenWord:
+          this.lastDictPhoneticWord !== null && word.trim().toLowerCase() === this.lastDictPhoneticWord,
         onLoadingChange,
         onProgress,
       });
@@ -159,6 +164,7 @@ export class FingertipController {
   dispose(): void {
     this.requestSeq++;
     this.cancelActiveRequest();
+    this.lastDictPhoneticWord = null;
     for (const doc of [...this.docs.keys()]) {
       this.unwatchDocument(doc);
     }
@@ -200,6 +206,7 @@ export class FingertipController {
   private async translateAndShow(doc: Document, text: string, rect: DOMRect): Promise<void> {
     const seq = ++this.requestSeq;
     this.cancelActiveRequest();
+    this.lastDictPhoneticWord = null;
     const abortCtrl = typeof AbortController !== "undefined" ? new AbortController() : null;
     this.activeAbort = abortCtrl;
 
@@ -244,6 +251,11 @@ export class FingertipController {
       }
       return;
     }
+
+    this.lastDictPhoneticWord =
+      !result.error && result.mode === "word" && Boolean(result.phonetics?.us || result.phonetics?.uk)
+        ? text.trim().toLowerCase()
+        : null;
 
     this.popover.show(doc, {
       mode: result.mode,

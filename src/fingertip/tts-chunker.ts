@@ -9,7 +9,7 @@ import {
   type FingertipTtsService,
 } from "./types";
 
-const BING_TTS_MAX_CHARS = 140;
+export const BING_TTS_MAX_CHARS = 140;
 
 export interface TtsTextChunk {
   text: string;
@@ -28,6 +28,7 @@ export interface BingTtsOptions {
   bingVoiceEnGb?: FingertipBingVoiceEnGb;
   bingVoiceZh?: FingertipBingVoiceZh;
   ttsRate?: FingertipTtsRate;
+  preferYoudaoHyphenWord?: boolean;
   onLoadingChange?: (loading: boolean) => void;
   onProgress?: (event: TtsProgressEvent) => void;
 }

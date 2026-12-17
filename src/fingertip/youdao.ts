@@ -138,7 +138,8 @@ async function translateWithPlusAPI(word: string): Promise<{
 
   const queryWord = data.meta?.input || data.simple?.query || data.input || "";
   const lowerQuery = queryWord.toLowerCase();
-  const isValidResponse = lowerQuery.includes(word) || word.includes(lowerQuery);
+  const lowerWord = word.toLowerCase();
+  const isValidResponse = lowerQuery.includes(lowerWord) || lowerWord.includes(lowerQuery);
 
   const phonetics: YoudaoPhonetics = {};
   if (data.simple?.word?.[0]) {
@@ -167,7 +168,8 @@ async function translateWithPlusAPI(word: string): Promise<{
   if (meanings.length === 0) {
     appendTransItems(meanings, data.individual?.trs);
   }
-  if (meanings.length === 0 && data.ec?.web_trans?.length) {
+  const isCompoundTechToken = /[a-z0-9][A-Z]|[A-Z]{2,}[a-z]|[_‐‑-]/.test(word);
+  if (meanings.length === 0 && !isCompoundTechToken && data.ec?.web_trans?.length) {
     for (const trans of data.ec.web_trans) {
       meanings.push({ pos: "", def: trans });
     }
@@ -324,12 +326,26 @@ export async function translateYoudao(text: string): Promise<YoudaoTranslationRe
     return { translation: "", error: "文本过长" };
   }
 
-  const word = text.toLowerCase().trim();
+  const word = text.trim();
+  const lowerWord = word.toLowerCase();
+  const isCompoundTechToken = /[a-z0-9][A-Z]|[A-Z]{2,}[a-z]|[_‐‑-]/.test(word);
 
   try {
     const plusResult = await translateWithPlusAPI(word);
     if (plusResult.isValid) {
       return plusResult.result;
+    }
+
+    if (
+      word !== lowerWord &&
+      !isCompoundTechToken &&
+      plusResult.result.error !== "PLUS_API_INVALID" &&
+      !plusResult.result.error?.startsWith("网络错误")
+    ) {
+      const lowerPlusResult = await translateWithPlusAPI(lowerWord);
+      if (lowerPlusResult.isValid) {
+        return lowerPlusResult.result;
+      }
     }
 
     if (plusResult.result.error === "PLUS_API_INVALID") {
