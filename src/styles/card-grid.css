@@ -64,6 +64,10 @@
   box-shadow: none;
 }
 
+.pzn-plugin-list > .setting-item.pzn-numbered-row.pzn-row-hidden {
+  display: none;
+}
+
 .pzn-plugin-list > .setting-item.pzn-numbered-row > .setting-item-info {
   margin: 0;
   display: flex;

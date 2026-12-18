@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, test, vi } from "vitest";
 import {
   PluginCardManager,
@@ -329,6 +331,62 @@ describe("PluginListEnhancer 工具栏筛选、侧栏增强、跨文档释放与
       expect(controller.lock).toBeNull();
     } finally {
       settingsModal.remove();
+    }
+  });
+});
+
+describe("管理列表与侧栏隐藏规则样式层叠", () => {
+  test("卡片隐藏类与侧栏隐藏类在无 !important 条件下仍能压过布局显示规则", () => {
+    const root = path.resolve(import.meta.dirname, "..");
+    const normalizeLf = (text: string) => text.replace(/\r\n/g, "\n");
+    const pluginListCss = normalizeLf(fs.readFileSync(path.join(root, "src", "styles", "plugin-list.css"), "utf8"));
+    const cardGridCss = normalizeLf(fs.readFileSync(path.join(root, "src", "styles", "card-grid.css"), "utf8"));
+    const builtCss = normalizeLf(fs.readFileSync(path.join(root, "styles.css"), "utf8"));
+
+    expect(pluginListCss).not.toMatch(/!important/);
+    expect(cardGridCss).not.toMatch(/!important/);
+
+    const cardFlexIndex = builtCss.indexOf(".pzn-plugin-list > .setting-item.pzn-numbered-row {\n  display: flex;");
+    const cardHiddenIndex = builtCss.indexOf(".pzn-plugin-list > .setting-item.pzn-numbered-row.pzn-row-hidden {\n  display: none;");
+    expect(cardFlexIndex).toBeGreaterThanOrEqual(0);
+    expect(cardHiddenIndex).toBeGreaterThan(cardFlexIndex);
+
+    // Strip @container rules that jsdom's CSS parser does not support before verifying computed styles.
+    const sanitizeForJsdom = (css: string) => css.replace(/@container\b[^{]*\{[\s\S]*?\n\}/g, "");
+    const styleEl = document.createElement("style");
+    styleEl.textContent = `
+      .mod-settings .vertical-tab-nav-item.is-active { display: flex; }
+      ${sanitizeForJsdom(pluginListCss)}
+      ${sanitizeForJsdom(cardGridCss)}
+    `;
+
+    const settingsModal = document.createElement("div");
+    settingsModal.className = "mod-settings";
+    const list = document.createElement("div");
+    list.className = "pzn-ordered pzn-plugin-list";
+    const row = createPluginRowDom(document, { id: "dataview", name: "Dataview", enabled: true });
+    row.classList.add("pzn-numbered-row");
+    list.append(row);
+
+    const sideItem = document.createElement("div");
+    sideItem.className = "vertical-tab-nav-item is-active";
+    settingsModal.append(sideItem, list);
+
+    document.head.append(styleEl);
+    document.body.append(settingsModal);
+    try {
+      expect(getComputedStyle(row).display).toBe("flex");
+      row.classList.add("pzn-row-hidden");
+      expect(getComputedStyle(row).display).toBe("none");
+      row.classList.remove("pzn-row-hidden");
+      expect(getComputedStyle(row).display).toBe("flex");
+
+      expect(getComputedStyle(sideItem).display).toBe("flex");
+      sideItem.classList.add("pzn-side-hidden");
+      expect(getComputedStyle(sideItem).display).toBe("none");
+    } finally {
+      settingsModal.remove();
+      styleEl.remove();
     }
   });
 });

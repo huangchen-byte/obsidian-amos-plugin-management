@@ -1,6 +1,6 @@
 {
   "name": "amos-extension-manager",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Chinese aliases and explanations for installed Obsidian community plugins, plus on-demand plugin and theme UI translation.",
   "private": true,
   "type": "module",

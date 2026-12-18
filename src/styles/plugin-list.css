@@ -62,7 +62,10 @@
   font-size: var(--font-ui-smaller);
 }
 
-.pzn-side-hidden.pzn-side-hidden { display: none; }
+.vertical-tab-nav-item.pzn-side-hidden.pzn-side-hidden.pzn-side-hidden,
+.pzn-side-hidden.pzn-side-hidden.pzn-side-hidden {
+  display: none;
+}
 
 .pzn-sort-label,
 .pzn-filter-label,
@@ -158,9 +161,10 @@
   margin-bottom: 12px;
 }
 
-.pzn-native-search.pzn-native-search,
-.pzn-plugin-list > .setting-item.pzn-row-hidden,
-.pzn-plugin-list > .pzn-row-hidden.pzn-row-hidden,
+.pzn-native-search.pzn-native-search.pzn-native-search,
+.pzn-plugin-list > .setting-item.pzn-numbered-row.pzn-row-hidden,
+.pzn-plugin-list > .setting-item.pzn-row-hidden.pzn-row-hidden,
+.pzn-plugin-list > .pzn-row-hidden.pzn-row-hidden.pzn-row-hidden,
 .pzn-row-number.pzn-row-number[hidden],
 .pzn-side-alias.pzn-side-alias[hidden],
 .pzn-alias.pzn-alias[hidden],
